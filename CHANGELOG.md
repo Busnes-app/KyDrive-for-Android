@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 — pending
+
+- Update Gradle to 9.9.2 and Android Gradle Plugin to 9.5.3. Updating the app
+  requires no account, key or data migration.
+
 ## 0.1.1 — pending
 
 - Prepare application version `0.1.1` (from `0.1.0`) for the compatible dependency refresh. Rebuild or install the updated application; this version bump requires no additional data, account, key or configuration migration.
