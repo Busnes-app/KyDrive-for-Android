@@ -57,9 +57,9 @@ Run device tests with `./gradlew connectedDebugAndroidTest` on a disposable emul
 
 ## Versions and release notes
 
-There are no published releases yet. The current development version is `0.1.0`
-(`versionCode` 1); identify a source build by its full Git commit ID as well as that
-version. Each commit is a unique, retrievable development snapshot.
+There are no published releases yet. The current development version is `0.1.2`
+(`versionCode` 3). Identify a source build by its full Git commit ID as well as that
+version.
 
 Before a user release, assign a new version name and increasing Android version code,
 record the exact source commit, and promote the human-written [changelog](CHANGELOG.md)

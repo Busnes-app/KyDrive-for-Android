@@ -1,9 +1,8 @@
 # Versions and releases
 
 KyDrive Android has no published user release yet. Its current development version is
-`0.1.0`, with Android `versionCode` 1. Identify a development build by its full Git
-commit ID as well as its display version; a version name alone does not distinguish
-unreleased snapshots.
+`0.1.2`, with Android `versionCode` 3. Identify a development build by its full Git
+commit ID as well as its display version.
 
 The human-written [changelog](https://github.com/Busnes-app/KyDrive-for-Android/blob/main/CHANGELOG.md)
 records the changes in the current development series. It describes browsing,
