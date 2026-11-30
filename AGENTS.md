@@ -186,6 +186,8 @@ change the server must make goes in a separate `kydrive-server` PR.
 - Do not tag or cut releases.
 
 ## Verification
+
+- Merge gate `ci-unit` requires every application CI job in `.github/workflows/ci.yml` to succeed on pull requests and merge-queue candidates.
 - `ci-lock-recreation` runs `LockRecreationTest` on an Android emulator and proves stale setup gates the replacement activity after the original lifecycle coroutine is cancelled.
 - `./gradlew testDebugUnitTest lintDebug checkExportedComponentsDebug assembleRelease`
   is what CI runs. `SourceRulesTest` checks the rules above that a reviewer would

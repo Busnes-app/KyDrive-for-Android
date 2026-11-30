@@ -19,8 +19,8 @@ concurrency:
 
 # Actions are pinned to commit SHAs: a tag is a mutable pointer. Same pins as KyPost-for-Android.
 jobs:
-  unit:
-    name: ci-unit
+  unit-tests:
+    name: ci-unit-tests
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -261,3 +261,14 @@ jobs:
         with:
           name: lock-recreation-results
           path: app/build/outputs/androidTest-results/
+
+  unit:
+    name: ci-unit
+    needs: [unit-tests, fuzz, release-build, real-server, tls-floor, instrumented]
+    if: (always()) && github.event.pull_request.draft != true
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every CI job to succeed
+        run: test "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}" = true
