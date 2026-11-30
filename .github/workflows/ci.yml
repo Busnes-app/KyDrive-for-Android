@@ -1,7 +1,6 @@
-name: lock-recreation-diagnostic
+name: lock-recreation-controls
 
 on:
-  workflow_dispatch:
   push:
     branches: [diag/silverweed-lock-recreation]
 
@@ -9,19 +8,22 @@ permissions:
   contents: read
 
 jobs:
-  measure:
-    name: lock-recreation (${{ matrix.ref }})
+  verify:
+    name: lock-recreation control (${{ matrix.control }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
-          - ref: main
+          - control: old-delayed
             sha: 96b84739559d566ab62d862006ac46366f26116d
-          - ref: pr24
-            sha: f6c6b41c1a13e37c5413e1ba327e581ca899467c
+          - control: fixed-delayed
+            sha: bed5f099d7980da30f7209835626f0c1926f4124
+          - control: fixed-without-completion
+            sha: bed5f099d7980da30f7209835626f0c1926f4124
     env:
+      CONTROL: ${{ matrix.control }}
       PUSH_RELAY_URL: ''
       APNS_RELAY_URL: ''
     steps:
@@ -29,6 +31,7 @@ jobs:
         with:
           ref: ${{ matrix.sha }}
           persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
@@ -42,62 +45,76 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: prepare diagnostic loop
+      - name: apply the test-only control
         run: |
-          cat > "$RUNNER_TEMP/measure-lock.sh" <<'BASH'
-          set -euo pipefail
-          results=app/build/outputs/androidTest-results
-          mkdir -p "$RUNNER_TEMP/lock-diagnostic"
-          git rev-parse HEAD | tee "$RUNNER_TEMP/lock-diagnostic/source.txt"
-          measure() {
-            local label=$1 status=0 dest="$RUNNER_TEMP/lock-diagnostic/$1"
-            mkdir -p "$dest"
-            ./gradlew connectedDebugAndroidTest --rerun || status=$?
-            printf '%s: Gradle exit %s\n' "$label" "$status" | tee "$dest/status.txt"
-            if test -d "$results"; then cp -a "$results" "$dest"; fi
-            if [[ "$label" == timing-* ]]; then
-              find "$dest" -type f -name 'logcat-org.kysecurity.drive.LockRecreationTest-*' \
-                -exec grep -h 'LockRecreationProbe' {} + | tee "$dest/probe.txt" || true
-            fi
-          }
-          git diff --exit-code
-          for n in 1 2 3; do measure "original-$n"; done
+          git rev-parse HEAD
           python3 - <<'PY'
+          import os
           from pathlib import Path
+
           p = Path('app/src/androidTest/java/org/kysecurity/drive/LockRecreationTest.kt')
           s = p.read_text()
-          changes = {
-              'import android.view.View': 'import android.os.SystemClock\nimport android.util.Log\nimport android.view.View',
-              '        val deriving = CountDownLatch(1)': '''        val started = SystemClock.elapsedRealtime()
-                  fun mark(phase: String) = Log.i("LockRecreationProbe", "$phase +${SystemClock.elapsedRealtime() - started} ms")
-                  val deriving = CountDownLatch(1)''',
-              '            deriving.countDown()': '            mark("pepper")\n            deriving.countDown()',
-              '                    withContext(Dispatchers.Default) { fake.setPin("59372648".toCharArray(), entered) }': '''                    mark("dispatch")
-                              withContext(Dispatchers.Default) {
-                                  mark("worker-enter")
-                                  fake.setPin("59372648".toCharArray(), entered).also { mark("worker-return") }
-                              }''',
-              '            assertTrue(deriving.await(5, TimeUnit.SECONDS))': '''            mark("await")
-                      val reached = deriving.await(5, TimeUnit.SECONDS)
-                      mark("await-result $reached")
-                      assertTrue(reached)''',
-          }
-          for old, new in changes.items():
-              assert s.count(old) == 1, old
-              s = s.replace(old, new)
+          control = os.environ['CONTROL']
+          if control.endswith('-delayed'):
+              await_line = {
+                  'old-delayed': 'assertTrue(deriving.await(5, TimeUnit.SECONDS))',
+                  'fixed-delayed': 'pinDerived.await()',
+              }[control]
+              assert s.count(await_line) == 1
+              s = s.replace('val release = CountDownLatch(1)', 'val release = CountDownLatch(1)\n        val waiting = CountDownLatch(1)')
+              s = s.replace('Pepper { raw ->', 'Pepper { raw ->\n            waiting.await()\n            android.os.SystemClock.sleep(6500)')
+              s = s.replace(await_line, f'waiting.countDown()\n            {await_line}')
+          else:
+              assert s.count('app::enforceLock') == 1
+              s = s.replace('app::enforceLock', '{}')
+              s = s.replace('import androidx.test.core.app.ApplicationProvider\n', '')
+              s = s.replace('        val app = ApplicationProvider.getApplicationContext<KyDriveApp>()\n', '')
           p.write_text(s)
           PY
-          for n in 1 2 3; do measure "timing-$n"; done
-          BASH
-      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+          git diff --check
+          git diff
+      - id: device
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 36
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash "$RUNNER_TEMP/measure-lock.sh"
+          script: >-
+            ./gradlew connectedDebugAndroidTest
+            -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.drive.LockRecreationTest
+      - name: assert the expected device result
+        env:
+          DEVICE_OUTCOME: ${{ steps.device.outcome }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          control = os.environ['CONTROL']
+          report, = Path('app/build/outputs/androidTest-results').rglob('TEST-*.xml')
+          case, = ET.parse(report).getroot().iter('testcase')
+          assert case.get('name') == 'staleSetupGatesTheReplacementAfterItsOriginalScopeIsCancelled'
+          assert case.find('skipped') is None
+          failure = case.find('failure')
+          if control == 'fixed-delayed':
+              assert os.environ['DEVICE_OUTCOME'] == 'success'
+              assert failure is None
+          else:
+              assert os.environ['DEVICE_OUTCOME'] == 'failure'
+              assert failure is not None
+              if control == 'old-delayed':
+                  source = Path('app/src/androidTest/java/org/kysecurity/drive/LockRecreationTest.kt').read_text().splitlines()
+                  line, = [i for i, text in enumerate(source, 1) if 'assertTrue(deriving.await(' in text]
+                  assert f'LockRecreationTest.kt:{line}' in failure.text, failure.text
+              else:
+                  assert 'setup must present unlock after recreating' in failure.text, failure.text
+          print(f'{control}: matched expected result')
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: lock-diagnostic-${{ matrix.ref }}
-          path: ${{ runner.temp }}/lock-diagnostic
+          name: lock-control-${{ matrix.control }}
+          path: app/build/outputs/androidTest-results/
