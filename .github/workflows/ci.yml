@@ -1,6 +1,9 @@
 name: lock-recreation-diagnostic
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [diag/silverweed-lock-recreation]
 
 permissions:
   contents: read
