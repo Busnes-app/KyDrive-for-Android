@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
@@ -20,15 +21,14 @@ import org.kysecurity.drive.lock.LockState
 import org.kysecurity.drive.lock.Pepper
 import org.kysecurity.drive.lock.PinRecord
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class LockRecreationTest {
-    @Test
+    @Test(timeout = 60_000)
     fun staleSetupGatesTheReplacementAfterItsOriginalScopeIsCancelled() {
         val app = ApplicationProvider.getApplicationContext<KyDriveApp>()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val deriving = CountDownLatch(1)
+        val pinDerived = CountDownLatch(1)
         val release = CountDownLatch(1)
         val state = object : LockState {
             override var pin: PinRecord? = null
@@ -40,8 +40,9 @@ class LockRecreationTest {
             override var biometric = false
         }
         val fake = AppLock(state, Pepper { raw ->
-            deriving.countDown()
-            check(release.await(10, TimeUnit.SECONDS))
+            // Stop after PBKDF2 but before setPin publishes the new lock state.
+            pinDerived.countDown()
+            release.await()
             raw
         }, { 1000L }, {}, app::enforceLock)
         // Test-only injection; the production singleton remains write-protected.
@@ -51,17 +52,19 @@ class LockRecreationTest {
         val monitor = instrumentation.addMonitor(UnlockActivity::class.java.name, null, false)
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
+            lateinit var setup: Job
             scenario.onActivity { activity ->
                 val entered = fake.entered()
-                activity.lifecycleScope.launch {
+                setup = activity.lifecycleScope.launch {
                     withContext(Dispatchers.Default) { fake.setPin("59372648".toCharArray(), entered) }
                     activity.gate() // deliberately cancelled when the original activity is destroyed
                 }
             }
-            assertTrue(deriving.await(5, TimeUnit.SECONDS))
+            pinDerived.await()
             fake.backgrounded()
             fake.foregrounded()
             scenario.recreate()
+            assertTrue("recreating must cancel the submitting coroutine", setup.isCancelled)
             lateinit var replacement: MainActivity
             scenario.onActivity {
                 replacement = it
