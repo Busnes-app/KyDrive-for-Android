@@ -5,6 +5,7 @@ import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.Toast
+import androidx.annotation.StringRes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +38,9 @@ object Work {
     }
 }
 
+/** [id] with the product name (`brand_name`) as `%1$s`, then [args]. */
+fun Context.branded(@StringRes id: Int, vararg args: Any): String = getString(id, getString(R.string.brand_name), *args)
+
 /**
  * What to tell the user about [e]. A revoked phone is wiped here, whichever screen or job met
  * the answer first.
@@ -44,14 +48,14 @@ object Work {
 fun failure(context: Context, session: Session, e: Throwable): String = when {
     e is ApiError && e.revoked -> {
         SessionStore(context).wipe()
-        context.getString(R.string.revoked)
+        context.branded(R.string.revoked)
     }
     e is ApiError && e.status == 401 -> context.getString(R.string.error_signed_out)
     e is ApiError && e.status == 403 -> context.getString(R.string.error_denied)
     e is ApiError && e.status == 404 -> context.getString(R.string.error_gone)
     e is ApiError && e.status == 409 -> context.getString(R.string.error_conflict)
     e is ApiError && e.status == 413 -> context.getString(R.string.error_quota)
-    e is ApiError -> context.getString(R.string.error_server, e.status)
+    e is ApiError -> context.branded(R.string.error_server, e.status)
     e.isPinMismatch() -> context.getString(R.string.error_pin, session.host)
     e is SSLException -> context.getString(R.string.error_certificate, session.host)
     e is TransferError -> context.getString(R.string.error_transfer)

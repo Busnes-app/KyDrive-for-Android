@@ -2,6 +2,10 @@
 
 ## 0.1.2 — pending
 
+- The app is now Zentri.me Drive: **Drive** under the icon, **Zentri.me Drive** in the
+  app, its messages and the manual. The name comes from ky-ui's `brand-build.json`
+  (`app/brand-build.json`). The package ID, Keystore aliases and stored data are unchanged.
+
 - Update Gradle to 9.9.2 and Android Gradle Plugin to 9.5.3. Updating the app
   requires no account, key or data migration.
 

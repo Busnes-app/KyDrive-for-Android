@@ -5,7 +5,7 @@ device token and signing key, so an administrator can revoke one phone independe
 
 ## Scan and confirm
 
-1. On another screen, sign in to the KyDrive web app using your ordinary account.
+1. On another screen, sign in to the Zentri.me Drive web app using your ordinary account.
 2. Open **Settings → Phones & apps → Link a phone** and complete the server's step-up
    check. The server may label its device-management section differently in older versions.
 3. On Android, tap **Scan the code**. Allow camera access and scan the QR code displayed
@@ -36,6 +36,6 @@ that result. It must then link again as a new device.
 
 ## After linking
 
-The app offers **Lock KyDrive with a PIN?**. Choose **Choose a PIN** to enable it, or
+The app offers **Lock Zentri.me Drive with a PIN?**. Choose **Choose a PIN** to enable it, or
 **Not now** and configure it later under Settings → Security. See
 [Settings and app lock](settings.md) for the consequences of each setting.

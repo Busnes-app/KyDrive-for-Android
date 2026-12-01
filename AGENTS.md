@@ -107,6 +107,12 @@ Root owns the product contract, the build, CI and the policy documents beside th
 change the server must make goes in a separate `kydrive-server` PR.
 
 ## Local Contracts
+- The product name comes only from `app/brand-build.json`, ky-ui's generated brand build
+  input (`node <ky-ui>/scripts/brand.mjs > app/brand-build.json`). `app/build.gradle.kts`
+  makes `brand_name` (Zentri.me Drive) and `app_name`, the launcher label (Drive, owner
+  2026-12-01). Strings that name the product take `brand_name` as `%1$s` via
+  `Context.branded`, and layouts never show them directly (`SourceRulesTest`). The package
+  ID, Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
 - Linking is by QR code only (owner, 2026-11-15). The web app shows
   `kydrive://link?srv=<origin>&code=<code>`, optionally with `&pin=`. The code is single use, lasts 120 s and
   needs step-up to show. The app redeems it with `POST /api/devices/token`,

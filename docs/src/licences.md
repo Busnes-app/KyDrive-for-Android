@@ -1,6 +1,6 @@
 # Licences
 
-KyDrive for Android is free software under the
+Zentri.me Drive for Android is free software under the
 [MIT License](https://github.com/Busnes-app/KyDrive-for-Android/blob/main/LICENSE.txt).
 Contributions are licensed under the project's licence.
 

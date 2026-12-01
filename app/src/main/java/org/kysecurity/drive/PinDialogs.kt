@@ -20,14 +20,14 @@ import org.kysecurity.drive.lock.PinPolicy
 fun AppCompatActivity.attemptText(a: Attempt): String? = when (a) {
     Attempt.Success, Attempt.Stale -> null
     Attempt.Unavailable -> getString(R.string.lock_unavailable)
-    Attempt.Wiped -> getString(R.string.lock_wiped)
+    Attempt.Wiped -> branded(R.string.lock_wiped)
     is Attempt.Rejected ->
         if (a.waitMillis > 0) getString(R.string.lock_wait, DateUtils.formatElapsedTime(a.waitMillis / 1000)) else getString(R.string.lock_wrong)
 }
 
 /** After an erase there is nothing to return to: start again at the link screen. */
 fun AppCompatActivity.restartAfterWipe() {
-    Toast.makeText(applicationContext, R.string.lock_wiped, Toast.LENGTH_LONG).show()
+    Toast.makeText(applicationContext, branded(R.string.lock_wiped), Toast.LENGTH_LONG).show()
     finishAffinity()
     startActivity(Intent(this, MainActivity::class.java))
 }
@@ -64,7 +64,7 @@ private fun AppCompatActivity.fields(vararg hints: Int): Pair<LinearLayout, List
 fun AppCompatActivity.askPin(title: Int, then: () -> Unit) {
     val (box, f) = fields(R.string.lock_pin)
     MaterialAlertDialogBuilder(this)
-        .setTitle(title)
+        .setTitle(branded(title))
         .setView(box)
         .setNegativeButton(R.string.cancel, null)
         .setPositiveButton(R.string.ok) { _, _ -> checkPin(f[0].takePin(), then) }
@@ -76,7 +76,7 @@ fun AppCompatActivity.askNewPin(then: (CharArray) -> Unit) {
     val (box, f) = fields(R.string.lock_new_pin, R.string.lock_new_pin_again)
     val dialog = MaterialAlertDialogBuilder(this)
         .setTitle(R.string.lock_choose_pin)
-        .setMessage(R.string.lock_choose_pin_body)
+        .setMessage(branded(R.string.lock_choose_pin_body))
         .setView(box)
         .setNegativeButton(R.string.cancel, null)
         .setPositiveButton(R.string.ok, null)

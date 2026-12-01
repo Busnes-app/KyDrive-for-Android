@@ -397,7 +397,7 @@ class MainActivity : SecureActivity() {
     // ---- linking ----
 
     private fun scanned(text: String) {
-        val link = LinkUri.parse(text) ?: return snack(getString(R.string.link_not_a_code))
+        val link = LinkUri.parse(text) ?: return snack(branded(R.string.link_not_a_code))
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.link_confirm_title)
             .setMessage(getString(R.string.link_confirm_body, link.host))
@@ -451,8 +451,8 @@ class MainActivity : SecureActivity() {
     private fun offerLock() {
         if (Lock.app.enabled) return
         MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.lock_offer_title)
-            .setMessage(R.string.lock_offer_body)
+            .setTitle(branded(R.string.lock_offer_title))
+            .setMessage(branded(R.string.lock_offer_body))
             .setNegativeButton(R.string.lock_offer_later, null)
             .setPositiveButton(R.string.lock_offer_set) { _, _ -> turnLockOn {} }
             .show()
@@ -460,7 +460,7 @@ class MainActivity : SecureActivity() {
 
     private fun linkFailure(e: Throwable, host: String): String = when {
         e is ApiError && e.status == 400 -> getString(R.string.link_expired)
-        e is ApiError -> getString(R.string.link_refused, e.status)
+        e is ApiError -> branded(R.string.link_refused, e.status)
         e.isPinMismatch() -> getString(R.string.error_pin, host)
         e is javax.net.ssl.SSLException -> getString(R.string.error_certificate, host)
         else -> getString(R.string.error_unreachable, host)
@@ -487,7 +487,7 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.add).shown(linked && p != null && p.workspace != null && p.writable && !p.trash)
         back.isEnabled = linked && stack.size > 1
         findViewById<TextView>(R.id.title).text = when {
-            !linked -> getString(R.string.app_name)
+            !linked -> getString(R.string.brand_name)
             p != null -> p.title
             tab == R.id.nav_files -> getString(R.string.my_files)
             else -> getString(R.string.nav_shared)
@@ -503,7 +503,7 @@ class MainActivity : SecureActivity() {
         )
         findViewById<TextView>(R.id.link_title).setText(if (signedOut) R.string.link_signed_out_title else R.string.link_title)
         findViewById<TextView>(R.id.link_body).text =
-            if (signedOut && s != null) getString(R.string.link_signed_out_body, s.host) else getString(R.string.link_body)
+            if (signedOut && s != null) getString(R.string.link_signed_out_body, s.host) else branded(R.string.link_body)
     }
 
     private fun placeRail() {

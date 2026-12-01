@@ -10,7 +10,7 @@ installed Gradle.
 - JDK 25 for the Gradle daemon and the Android SDK with API 36.1.
 - `ANDROID_HOME` pointing to that SDK; platform-tools for `adb`.
 - An API 36 disposable emulator for device regressions, with hardware acceleration.
-- A built KyDrive server for integration tests; CI builds a pinned public commit.
+- A built Zentri.me Drive server for integration tests; CI builds a pinned public commit.
 - mdBook 0.5.4 and Python 3 to build and check this manual.
 
 For throwaway test server instances, clear `PUSH_RELAY_URL=` and `APNS_RELAY_URL=` so
@@ -25,7 +25,7 @@ From the repository root:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The application ID is `org.kysecurity.drive`. Android displays the name **KyDrive**.
+The application ID is `org.kysecurity.drive`. The launcher shows **Drive** under the icon; the app, Settings and About show **Zentri.me Drive**. Both come from ky-ui `brand-build.json` (`app/brand-build.json`).
 The debug APK uses your local debug signing key. A production release signing
 and distribution process has not been published; `assembleRelease` currently builds
 an unsigned APK to exercise R8 and resource shrinking.

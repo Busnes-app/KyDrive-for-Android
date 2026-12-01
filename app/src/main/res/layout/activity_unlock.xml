@@ -14,10 +14,10 @@
         android:src="@drawable/ic_lock" />
 
     <TextView
+        android:id="@+id/locked"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        android:text="@string/lock_locked"
         android:textAppearance="?attr/textAppearanceHeadlineSmall" />
 
     <!-- The PIN field is added in code by privatePin, which keeps the keyboard from learning it. -->

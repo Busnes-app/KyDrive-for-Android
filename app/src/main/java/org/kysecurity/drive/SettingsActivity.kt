@@ -23,6 +23,8 @@ class SettingsActivity : SecureActivity() {
         val settings = Settings(this)
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         findViewById<TextView>(R.id.version).text = getString(R.string.about_version, BuildConfig.VERSION_NAME)
+        findViewById<MaterialSwitch>(R.id.lock_switch).text = branded(R.string.lock_app)
+        findViewById<TextView>(R.id.lock_erase_label).text = branded(R.string.lock_erase)
         showAccount()
         showSecurity()
 
@@ -61,7 +63,7 @@ class SettingsActivity : SecureActivity() {
         findViewById<View>(R.id.unlink).setOnClickListener {
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.unlink)
-                .setMessage(getString(R.string.unlink_body, s.host))
+                .setMessage(branded(R.string.unlink_body, s.host))
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.unlink) { _, _ -> unlink(store, s) }
                 .show()
