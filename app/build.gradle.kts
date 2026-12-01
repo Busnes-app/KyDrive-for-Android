@@ -42,6 +42,7 @@ android {
 
     buildFeatures {
         buildConfig = true
+        resValues = true // brand_name and app_name, above
     }
 
     buildTypes {
