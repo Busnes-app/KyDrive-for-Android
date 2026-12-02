@@ -4,7 +4,7 @@
 
 | Message or symptom | What to check |
 |---|---|
-| That is not a KyDrive link code | Scan the server's phone-link QR code, not a browser sign-in, desktop link or file-share QR code |
+| That is not a Krotri Drive link code | Scan the server's phone-link QR code, not a browser sign-in, desktop link or file-share QR code |
 | Code was already used or expired | Generate a fresh code and scan within two minutes |
 | Phone holds another account's files | Unlink in Settings before switching account or server |
 | Could not reach the server | Check Wi-Fi/mobile data, LAN/VPN requirements, DNS and the exact HTTPS hostname |

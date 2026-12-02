@@ -12,6 +12,8 @@ export ANDROID_AVD_HOME=${ANDROID_AVD_HOME:-$HOME/.android/avd}
 mkdir -p "$ANDROID_AVD_HOME"
 image="system-images;android-36;google_apis;x86_64"
 out=docs/screenshots
+# The app's on-screen name, from the same ky-ui brand-build.json Gradle reads.
+brand=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["products"]["kydrive"]["native"]["name"])' app/brand-build.json)
 mkdir -p "$out"
 
 server=
@@ -112,7 +114,7 @@ for form in phone tablet; do
     "$adb" -s "$serial" shell cmd uimode night $night
     "$adb" -s "$serial" shell pm clear org.kysecurity.drive > /dev/null
     "$adb" -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
-    shot link "On a computer, open KyDrive"
+    shot link "On a computer, open $brand"
     if [ -z "$server" ]; then
       tap Settings
       shot settings "Appearance"
@@ -148,7 +150,7 @@ for form in phone tablet; do
     tap Settings
     shot settings "Unlink this phone"
     # App lock: choose a PIN, see its settings, then a restart asks for it.
-    tap "Lock KyDrive with a PIN"
+    tap "Lock $brand with a PIN"
     shot pin "8 to 12 digits"
     tap "New PIN"
     "$adb" -s "$serial" shell input text 73915062
@@ -158,7 +160,7 @@ for form in phone tablet; do
     shot lock "Lock after leaving the app"
     "$adb" -s "$serial" shell am force-stop org.kysecurity.drive
     "$adb" -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
-    shot unlock "KyDrive is locked"
+    shot unlock "$brand is locked"
     tap PIN
     "$adb" -s "$serial" shell input text 73915062
     # Enter, not the button: on a landscape tablet the keyboard covers it.

@@ -15,7 +15,7 @@ with a Keystore HMAC key. Raw PINs are not saved.
 The current app streams opened files instead of maintaining a persistent offline file
 cache. **Save to this phone** deliberately creates a copy at the destination you choose.
 That destination and any external viewer have their own storage and confidentiality
-rules. KyDrive cannot revoke or erase copies they already received.
+rules. Krotri Drive cannot revoke or erase copies they already received.
 
 Android backup and device-transfer extraction are disabled. There is no Android-session
 export or restore feature. If the installation or its Keystore keys are lost, link
@@ -64,14 +64,14 @@ part of the trusted device environment; these requests are not a defense against
 compromised OS or malicious root-level software.
 
 The optional PIN/strong-biometric lock gates the screen and further reads through
-KyDrive's shared-file stream. It does not require user authentication for the device
+Krotri Drive's shared-file stream. It does not require user authentication for the device
 token/signing key because in-process background transfers must continue while locked.
 Set a secure Android screen lock as well as the app lock.
 
 ## Collection and limits
 
 The app has no analytics, crash SDK, advertisements or Google Play Services requirement.
-It sends API requests and selected uploads to your configured KyDrive server. The
+It sends API requests and selected uploads to your configured Krotri Drive server. The
 server and its operators can read its stored files: this is not end-to-end encryption.
 
 The app cannot protect against a compromised server, root-level phone compromise,

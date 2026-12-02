@@ -2,6 +2,7 @@ package org.kysecurity.drive
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.json.JSONObject
 import org.junit.Test
 import java.io.File
 
@@ -45,6 +46,22 @@ class SourceRulesTest {
         assertEquals(emptyList<File>(), layouts.filter { Regex("""<(\w+\.)*\w*EditText\b""").containsMatchIn(it.readText()) }.toList())
         val makers = sources.filter { Regex("""\b\w*EditText\(""").containsMatchIn(it.readText()) }.map { it.name }
         assertEquals(listOf("Work.kt"), makers)
+    }
+
+    @Test
+    fun productNameComesFromTheBrandConfig() {
+        // Gradle generates brand_name and app_name from brand-build.json; strings take brand_name as %1$s.
+        val strings = Regex("""<string name="(\w+)"[^>]*>([^<]*)<""").findAll(File("src/main/res/values/strings.xml").readText())
+            .associate { it.groupValues[1] to it.groupValues[2] }
+        assertEquals(emptyMap<String, String>(), strings.filterValues { Regex("""\b(KyDrive|Zentri)""").containsMatchIn(it) })
+        assertTrue("brand_name and app_name are generated", strings.keys.none { it == "brand_name" || it == "app_name" })
+        // A layout shows a string as written, so one with a placeholder must be set in code.
+        val formatted = strings.filterValues { it.contains("%1") }.keys
+        val layouts = File("src/main/res/layout").walkTopDown().filter { it.extension == "xml" }
+        val shown = layouts.flatMap { f -> Regex("""@string/(\w+)""").findAll(f.readText()).map { "${f.name}: ${it.groupValues[1]}" } }
+        assertEquals(emptyList<String>(), shown.filter { it.substringAfter(": ") in formatted }.toList())
+        val native = JSONObject(File("brand-build.json").readText()).getJSONObject("products").getJSONObject("kydrive").getJSONObject("native")
+        assertEquals(listOf("Krotri Drive", "Drive"), listOf(native.getString("name"), native.getString("launcherLabel")))
     }
 
     @Test

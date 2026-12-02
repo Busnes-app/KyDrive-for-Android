@@ -25,6 +25,7 @@ class UnlockActivity : SecureActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_unlock)
+        findViewById<TextView>(R.id.locked).text = branded(R.string.lock_locked)
         findViewById<FrameLayout>(R.id.field).addView(field)
         // Done on the on-screen keyboard, or Enter on a hardware one.
         field.setOnEditorActionListener { _, action, event ->
@@ -65,7 +66,7 @@ class UnlockActivity : SecureActivity() {
 
     private fun biometric() {
         val entered = Lock.app.entered()
-        Biometric.prompt(this, getString(R.string.lock_locked), getString(R.string.lock_use_pin)) { ok ->
+        Biometric.prompt(this, branded(R.string.lock_locked), getString(R.string.lock_use_pin)) { ok ->
             if (ok) done(Lock.app.unlockWithBiometric(entered))
         }
     }

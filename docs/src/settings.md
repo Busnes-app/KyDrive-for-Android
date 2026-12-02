@@ -15,7 +15,7 @@ source commit, if known, when reporting a development-build problem.
 
 ## Enable a PIN
 
-1. Under **Security**, turn on **Lock KyDrive with a PIN**.
+1. Under **Security**, turn on **Lock Krotri Drive with a PIN**.
 2. Enter a new PIN of 8–12 digits, then enter it again.
 3. Complete setup while the app remains on screen. If it leaves the screen during
    setup or checking, the lock may require you to unlock again before showing files.
@@ -29,7 +29,7 @@ it is not your server password and cannot recover a server account.
 | Setting | Choices | Initial value |
 |---|---|---|
 | Lock after leaving the app | At once, 30 s, 5 min | 30 s |
-| Erase KyDrive from this phone after wrong PINs | 10, 20, 30, Never | 30 |
+| Erase Krotri Drive from this phone after wrong PINs | 10, 20, 30, Never | 30 |
 | Unlock with fingerprint or face | Strong biometric when supported | Off until enabled |
 
 The third wrong PIN introduces a 30-second delay. Later failed attempts increase the
@@ -61,6 +61,6 @@ Android settings or reinstall it and link again. That removes this installation'
 session; revoke the old phone entry in the server's device settings as well. Server
 files remain available through another authorized session.
 
-Locking also stops further file reads through KyDrive's open-file stream. It cannot
+Locking also stops further file reads through Krotri Drive's open-file stream. It cannot
 recall bytes that another app already read. Background transfers may continue while
 the screen is locked; see [Privacy and security](security.md).

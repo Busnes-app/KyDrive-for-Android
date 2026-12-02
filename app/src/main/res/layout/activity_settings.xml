@@ -131,7 +131,6 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="@string/lock_app"
                     android:textAppearance="?attr/textAppearanceBodyLarge" />
 
                 <LinearLayout
@@ -191,10 +190,10 @@
                 </com.google.android.material.button.MaterialButtonToggleGroup>
 
                 <TextView
+                    android:id="@+id/lock_erase_label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="20dp"
-                    android:text="@string/lock_erase"
                     android:textAppearance="?attr/textAppearanceBodyLarge" />
 
                 <com.google.android.material.button.MaterialButtonToggleGroup

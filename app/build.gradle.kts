@@ -4,6 +4,14 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+// The product name and phone launcher label, from ky-ui's generated brand-build.json. Refresh
+// with `node <ky-ui>/scripts/brand.mjs [brand.json] > app/brand-build.json` (Node 26).
+@Suppress("UNCHECKED_CAST")
+val brand = ((groovy.json.JsonSlurper().parseText(
+    providers.fileContents(layout.projectDirectory.file("brand-build.json")).asText.get(),
+) as Map<String, Any>)["products"] as Map<String, Map<String, Any>>)
+    .getValue("kydrive").getValue("native") as Map<String, String>
+
 // Every exported component is reachable by any app on the device. The merged manifest must
 // export exactly these; checkExportedComponents<Variant> fails on anything else.
 val allowedExportedComponents = setOf(
@@ -27,12 +35,16 @@ android {
         versionCode = 3
         versionName = "0.1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        resValue("string", "brand_name", brand.getValue("name"))
+        // Under the phone icon: the short label (owner, 2026-12-01).
+        resValue("string", "app_name", brand.getValue("launcherLabel"))
         // FLAG_SECURE is unconditional unless the debug type below overrides this.
         buildConfigField("boolean", "ALLOW_SCREENSHOTS", "false")
     }
 
     buildFeatures {
         buildConfig = true
+        resValues = true // brand_name and app_name, above
     }
 
     buildTypes {

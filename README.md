@@ -3,7 +3,7 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16826/badge)](https://www.bestpractices.dev/projects/16826)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Busnes-app/KyDrive-for-Android/badge)](https://scorecard.dev/viewer/?uri=github.com/Busnes-app/KyDrive-for-Android)
 
-The Android app for [KyDrive](https://github.com/Busnes-app/kydrive-server), a self-hosted
+The Android app for [Krotri Drive](https://github.com/Busnes-app/kydrive-server), a self-hosted
 file server. Browse personal and shared workspaces, open files in another app, save files
 to your phone, upload, create folders, rename, and move items to and from trash.
 
@@ -50,7 +50,7 @@ generated HTML is not committed. This builds documentation without running Andro
 Needs JDK 25 and the Android SDK (API 36.1); the app runs on Android 12 (API 31) or newer.
 The Gradle wrapper and dependency checksums are committed.
 
-CI also runs the wire tests against a pinned real KyDrive server, a bounded Jazzer fuzz
+CI also runs the wire tests against a pinned real Krotri Drive server, a bounded Jazzer fuzz
 test of QR input, and Android instrumented tests. To run the integration tests locally,
 set `KYDRIVE_SERVER_BIN` to a built server binary; without it, `RealServerTest` skips.
 Run device tests with `./gradlew connectedDebugAndroidTest` on a disposable emulator.
