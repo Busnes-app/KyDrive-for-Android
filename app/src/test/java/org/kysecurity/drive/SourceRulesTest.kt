@@ -61,7 +61,7 @@ class SourceRulesTest {
         val shown = layouts.flatMap { f -> Regex("""@string/(\w+)""").findAll(f.readText()).map { "${f.name}: ${it.groupValues[1]}" } }
         assertEquals(emptyList<String>(), shown.filter { it.substringAfter(": ") in formatted }.toList())
         val native = JSONObject(File("brand-build.json").readText()).getJSONObject("products").getJSONObject("kydrive").getJSONObject("native")
-        assertEquals(listOf("Zentri.me Drive", "Drive"), listOf(native.getString("name"), native.getString("launcherLabel")))
+        assertEquals(listOf("Krotri Drive", "Drive"), listOf(native.getString("name"), native.getString("launcherLabel")))
     }
 
     @Test

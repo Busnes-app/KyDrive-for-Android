@@ -1,6 +1,6 @@
 # Sign-out, revocation and unlinking
 
-These actions have different effects. Copies you saved outside Zentri.me Drive are not part of
+These actions have different effects. Copies you saved outside Krotri Drive are not part of
 the app's local session and are not removed by any of them.
 
 | Event | What the phone does | What remains on the server |

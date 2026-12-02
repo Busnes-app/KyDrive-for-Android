@@ -31,13 +31,13 @@ managed through the suite's directory and web administration, not the Android ap
 ## Open a file
 
 Tap the file, or use its **Actions → Open** menu. Android starts a compatible installed
-viewer. Zentri.me Drive grants that viewer read access to a stream of the selected revision;
+viewer. Krotri Drive grants that viewer read access to a stream of the selected revision;
 it does not make a persistent offline copy. If the file changes on the server, the
 old stream cannot silently switch to the new revision.
 
 If no viewer is installed, the app says **No app on this phone opens this kind of
 file**. Install a suitable viewer, or use [Save to this phone](transfers.md#save-a-copy).
-Changes made in another app are not automatically uploaded to Zentri.me Drive.
+Changes made in another app are not automatically uploaded to Krotri Drive.
 
 ## New folder and rename
 

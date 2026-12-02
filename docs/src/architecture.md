@@ -1,6 +1,6 @@
 # Architecture and API reference
 
-This chapter is for developers integrating or changing the Android client. The Zentri.me Drive
+This chapter is for developers integrating or changing the Android client. The Krotri Drive
 server source defines the API; the Android app does not define a separate wire protocol.
 
 ## Layout

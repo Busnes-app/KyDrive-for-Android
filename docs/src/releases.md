@@ -1,6 +1,6 @@
 # Versions and releases
 
-Zentri.me Drive for Android has no published user release yet. Its current development version is
+Krotri Drive for Android has no published user release yet. Its current development version is
 `0.1.2`, with Android `versionCode` 3. Identify a development build by its full Git
 commit ID as well as its display version.
 

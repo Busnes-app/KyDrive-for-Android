@@ -2,7 +2,7 @@
 
 ## 0.1.2 — pending
 
-- The app is now Zentri.me Drive: **Drive** under the icon, **Zentri.me Drive** in the
+- The app is now Krotri Drive: **Drive** under the icon, **Krotri Drive** in the
   app, its messages and the manual. The name comes from ky-ui's `brand-build.json`
   (`app/brand-build.json`). The package ID, Keystore aliases and stored data are unchanged.
 

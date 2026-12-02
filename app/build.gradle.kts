@@ -7,7 +7,9 @@ plugins {
 // The product name and phone launcher label, from ky-ui's generated brand-build.json. Refresh
 // with `node <ky-ui>/scripts/brand.mjs [brand.json] > app/brand-build.json` (Node 26).
 @Suppress("UNCHECKED_CAST")
-val brand = ((groovy.json.JsonSlurper().parse(file("brand-build.json")) as Map<String, Any>)["products"] as Map<String, Map<String, Any>>)
+val brand = ((groovy.json.JsonSlurper().parseText(
+    providers.fileContents(layout.projectDirectory.file("brand-build.json")).asText.get(),
+) as Map<String, Any>)["products"] as Map<String, Map<String, Any>>)
     .getValue("kydrive").getValue("native") as Map<String, String>
 
 // Every exported component is reachable by any app on the device. The merged manifest must

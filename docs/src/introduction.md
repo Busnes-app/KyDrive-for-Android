@@ -1,7 +1,7 @@
-# Zentri.me Drive for Android
+# Krotri Drive for Android
 
-Zentri.me Drive is the Android client for your organization's self-hosted
-[Zentri.me Drive server](https://github.com/Busnes-app/kydrive-server). Use it to browse your
+Krotri Drive is the Android client for your organization's self-hosted
+[Krotri Drive server](https://github.com/Busnes-app/kydrive-server). Use it to browse your
 personal files and shared workspaces, open files in another Android app, upload files,
 save copies to your phone, create folders, rename items and restore items from trash.
 

@@ -109,7 +109,7 @@ change the server must make goes in a separate `kydrive-server` PR.
 ## Local Contracts
 - The product name comes only from `app/brand-build.json`, ky-ui's generated brand build
   input (`node <ky-ui>/scripts/brand.mjs > app/brand-build.json`). `app/build.gradle.kts`
-  makes `brand_name` (Zentri.me Drive) and `app_name`, the launcher label (Drive, owner
+  makes `brand_name` (Krotri Drive) and `app_name`, the launcher label (Drive, owner
   2026-12-01). Strings that name the product take `brand_name` as `%1$s` via
   `Context.branded`, and layouts never show them directly (`SourceRulesTest`). The package
   ID, Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.

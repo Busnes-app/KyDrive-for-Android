@@ -33,11 +33,11 @@ may leave a partial file, which you should delete using that provider's own cont
 
 ## Opening and saving are different
 
-**Open** lets another app read a stream while Zentri.me Drive remains linked, unlocked and able
+**Open** lets another app read a stream while Krotri Drive remains linked, unlocked and able
 to reach the server. It does not create an offline copy for you.
 
 **Save to this phone** writes a separate copy to your chosen destination. That copy is
-outside Zentri.me Drive's encrypted session storage and remains after unlinking or revocation.
+outside Krotri Drive's encrypted session storage and remains after unlinking or revocation.
 Protect and delete it using the destination app or Android's file manager. Edits to a
 saved copy do not synchronize automatically; upload a file explicitly if you need it
 stored on the server.
