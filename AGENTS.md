@@ -109,9 +109,10 @@ change the server must make goes in a separate `kydrive-server` PR.
 ## Local Contracts
 - Display names, operator line and theme palette come from ky-ui's per-channel brand files
   (`app/brand-build-krotri.json` for `play`; `app/brand-build.json` for `github` and `fdroid`).
-  `play` ships Krotri Drive (launcher label Drive, Heather Light/Dark in `app/src/play/res/`,
-  operator line `"Krotri is operated by busnes.app LLC. Built on Ky Technologies."`); `github`
-  and `fdroid` ship KyDrive (launcher label KyDrive, Busnes Light/Dark in `app/src/main/res/`,
+  `play` ships Krotri Drive (launcher label Drive, Heather Light/Dark and Krotri launcher icons in
+  `app/src/play/res/`, Play listing art in `store/play/en-US/images/`, operator line `"Krotri is
+  operated by busnes.app LLC. Built on Ky Technologies."`); `github` and `fdroid` ship KyDrive
+  (launcher label KyDrive, Busnes Light/Dark and Ky launcher icons in `app/src/main/res/`,
   `"Built on Ky Technologies."`). Strings that name the product take `brand_name` as `%1$s` via
   `Context.branded`, and layouts never show formatted strings directly (`SourceRulesTest`). The
   package ID (`org.kysecurity.drive`), Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
