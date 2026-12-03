@@ -50,18 +50,63 @@ class SourceRulesTest {
 
     @Test
     fun productNameComesFromTheBrandConfig() {
-        // Gradle generates brand_name and app_name from brand-build.json; strings take brand_name as %1$s.
+        // Gradle generates brand_name, app_name and operator_line per flavor from brand-build*.json.
+        val isPlay = BuildConfig.FLAVOR == "play"
+        val profileFile = if (isPlay) "brand-build-krotri.json" else "brand-build.json"
+        val brandJson = JSONObject(File(profileFile).readText())
+        val native = brandJson.getJSONObject("products").getJSONObject("kydrive").getJSONObject("native")
+        val operatorLine = brandJson.getJSONObject("strings").getString("operatorLine")
+
+        assertEquals(if (isPlay) "krotri" else "ky", BuildConfig.BRAND_PROFILE)
+        assertEquals(native.getString("name"), BuildConfig.BRAND_NAME)
+        assertEquals(operatorLine, BuildConfig.OPERATOR_LINE)
+        assertEquals(if (isPlay) "heather-pair" else "busnes-pair", BuildConfig.DEFAULT_THEME_PAIR)
+
+        val kyProductNames = Regex("""\b(KyDrive|KyPost|KyAuth|KyIdentity|KyCalendar|KyNotes|KyMessages|KyVault|KyVerify)\b""")
+        val krotri = Regex("""\bKrotri\b""", RegexOption.IGNORE_CASE)
+        val zentri = Regex("""\bZentri\b|zentri\.me""", RegexOption.IGNORE_CASE)
+        val launcherLabel = native.getString("launcherLabel")
+        val displayValues = listOf(BuildConfig.BRAND_NAME, launcherLabel, BuildConfig.OPERATOR_LINE)
+
+        for (value in displayValues) {
+            assertTrue("leftover Zentri in '$value'", !zentri.containsMatchIn(value))
+        }
+        if (isPlay) {
+            assertEquals(listOf("Krotri Drive", "Drive"), listOf(BuildConfig.BRAND_NAME, launcherLabel))
+            assertEquals("Krotri is operated by busnes.app LLC. Built on Ky Technologies.", BuildConfig.OPERATOR_LINE)
+            assertTrue("operatorLine must not claim a trade name", !BuildConfig.OPERATOR_LINE.contains("trade name", ignoreCase = true))
+            for (value in displayValues) {
+                assertTrue("Play flavor must not show Ky product name in '$value'", !kyProductNames.containsMatchIn(value))
+            }
+        } else {
+            assertEquals(listOf("KyDrive", "KyDrive"), listOf(BuildConfig.BRAND_NAME, launcherLabel))
+            assertEquals("Built on Ky Technologies.", BuildConfig.OPERATOR_LINE)
+            for (value in displayValues) {
+                assertTrue("non-Play flavor (${BuildConfig.FLAVOR}) must not show Krotri in '$value'", !krotri.containsMatchIn(value))
+            }
+        }
+
         val strings = Regex("""<string name="(\w+)"[^>]*>([^<]*)<""").findAll(File("src/main/res/values/strings.xml").readText())
             .associate { it.groupValues[1] to it.groupValues[2] }
-        assertEquals(emptyMap<String, String>(), strings.filterValues { Regex("""\b(KyDrive|Zentri)""").containsMatchIn(it) })
-        assertTrue("brand_name and app_name are generated", strings.keys.none { it == "brand_name" || it == "app_name" })
+        assertEquals(emptyMap<String, String>(), strings.filterValues { Regex("""\b(KyDrive|Krotri|Zentri)\b|zentri\.me""", RegexOption.IGNORE_CASE).containsMatchIn(it) })
+        assertTrue("brand_name, app_name and operator_line are generated", strings.keys.none { it in setOf("brand_name", "app_name", "operator_line") })
         // A layout shows a string as written, so one with a placeholder must be set in code.
         val formatted = strings.filterValues { it.contains("%1") }.keys
         val layouts = File("src/main/res/layout").walkTopDown().filter { it.extension == "xml" }
         val shown = layouts.flatMap { f -> Regex("""@string/(\w+)""").findAll(f.readText()).map { "${f.name}: ${it.groupValues[1]}" } }
         assertEquals(emptyList<String>(), shown.filter { it.substringAfter(": ") in formatted }.toList())
-        val native = JSONObject(File("brand-build.json").readText()).getJSONObject("products").getJSONObject("kydrive").getJSONObject("native")
-        assertEquals(listOf("Krotri Drive", "Drive"), listOf(native.getString("name"), native.getString("launcherLabel")))
+    }
+
+    @Test
+    fun brandPalettesMatchKyUiTokens() {
+        val playLight = File("src/play/res/values/colors.xml").readText()
+        val playDark = File("src/play/res/values-night/colors.xml").readText()
+        val kyLight = File("src/main/res/values/colors.xml").readText()
+        val kyDark = File("src/main/res/values-night/colors.xml").readText()
+        assertTrue("Play light uses Heather bg and accent", "#f3f4f7" in playLight && "#5b4482" in playLight)
+        assertTrue("Play dark uses Heather bg and accent", "#1e212b" in playDark && "#baa6e3" in playDark)
+        assertTrue("Ky light uses Busnes bg and accent", "#f8f6f0" in kyLight && "#bf3f18" in kyLight)
+        assertTrue("Ky dark uses Busnes bg and accent", "#182326" in kyDark && "#f5865f" in kyDark)
     }
 
     @Test

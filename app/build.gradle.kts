@@ -4,13 +4,59 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
-// The product name and phone launcher label, from ky-ui's generated brand-build.json. Refresh
-// with `node <ky-ui>/scripts/brand.mjs [brand.json] > app/brand-build.json` (Node 26).
+// Product names, operator line, and default theme from ky-ui's generated brand-build files.
+// Play ships Krotri; F-Droid and GitHub ship Ky (owner decision, 2026-12-03).
+// Refresh from ky-ui:
+//   `node <ky-ui>/scripts/brand.mjs > app/brand-build.json`
+//   `KY_BRAND=krotri node <ky-ui>/scripts/brand.mjs > app/brand-build-krotri.json`
 @Suppress("UNCHECKED_CAST")
-val brand = ((groovy.json.JsonSlurper().parseText(
-    providers.fileContents(layout.projectDirectory.file("brand-build.json")).asText.get(),
-) as Map<String, Any>)["products"] as Map<String, Map<String, Any>>)
-    .getValue("kydrive").getValue("native") as Map<String, String>
+fun loadBrand(fileName: String): Map<String, Any> = groovy.json.JsonSlurper().parseText(
+    providers.fileContents(layout.projectDirectory.file(fileName)).asText.get(),
+) as Map<String, Any>
+
+fun safeBrandText(value: String, label: String): String = value.also {
+    require(Regex("""[\p{L}\p{N} .,\-]+""").matches(it)) { "$label needs escaping: $it" }
+}
+
+@Suppress("UNCHECKED_CAST")
+fun brandNative(brand: Map<String, Any>, key: String): String = safeBrandText(
+    ((brand["products"] as Map<String, Map<String, Any>>).getValue("kydrive").getValue("native") as Map<String, String>)
+        .getValue(key),
+    "kydrive.$key",
+)
+
+@Suppress("UNCHECKED_CAST")
+fun brandString(brand: Map<String, Any>, key: String): String = safeBrandText(
+    (brand["strings"] as Map<String, String>).getValue(key),
+    "strings.$key",
+)
+
+fun brandDefaultThemePair(brand: Map<String, Any>, profile: String): String {
+    val raw = brand["defaultTheme"] as? String ?: "system"
+    return when {
+        raw == "system" -> if (profile == "krotri") "heather-pair" else "busnes-pair"
+        Regex("""[a-z0-9\-]+""").matches(raw) -> raw
+        else -> error("invalid defaultTheme in brand profile $profile: $raw")
+    }
+}
+
+val kyBrand = loadBrand("brand-build.json")
+val krotriBrand = loadBrand("brand-build-krotri.json")
+
+fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: String, brand: Map<String, Any>) {
+    val productName = brandNative(brand, "name")
+    val launcherLabel = brandNative(brand, "launcherLabel")
+    val operatorLine = brandString(brand, "operatorLine")
+    val defaultThemePair = brandDefaultThemePair(brand, profile)
+    buildConfigField("String", "BRAND_PROFILE", "\"$profile\"")
+    buildConfigField("String", "BRAND_NAME", "\"$productName\"")
+    buildConfigField("String", "OPERATOR_LINE", "\"$operatorLine\"")
+    buildConfigField("String", "DEFAULT_THEME_PAIR", "\"$defaultThemePair\"")
+    resValue("string", "brand_name", productName)
+    // Under the phone icon: launcherLabel (Drive on Play/Krotri, KyDrive on Ky).
+    resValue("string", "app_name", launcherLabel)
+    resValue("string", "operator_line", operatorLine)
+}
 
 // Every exported component is reachable by any app on the device. The merged manifest must
 // export exactly these; checkExportedComponents<Variant> fails on anything else.
@@ -35,16 +81,33 @@ android {
         versionCode = 3
         versionName = "0.1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        resValue("string", "brand_name", brand.getValue("name"))
-        // Under the phone icon: the short label (owner, 2026-12-01).
-        resValue("string", "app_name", brand.getValue("launcherLabel"))
         // FLAG_SECURE is unconditional unless the debug type below overrides this.
         buildConfigField("boolean", "ALLOW_SCREENSHOTS", "false")
     }
 
     buildFeatures {
         buildConfig = true
-        resValues = true // brand_name and app_name, above
+        resValues = true // brand_name, app_name and operator_line, per flavor
+    }
+
+    // F-Droid rejects the Google-encrypted dependency block in an APK; Play reads it from the bundle.
+    dependenciesInfo { includeInApk = false }
+
+    flavorDimensions += "channel"
+    productFlavors {
+        create("play") {
+            dimension = "channel"
+            isDefault = true
+            applyBrand("krotri", krotriBrand)
+        }
+        create("github") {
+            dimension = "channel"
+            applyBrand("ky", kyBrand)
+        }
+        create("fdroid") {
+            dimension = "channel"
+            applyBrand("ky", kyBrand)
+        }
     }
 
     buildTypes {
@@ -128,7 +191,7 @@ dependencies {
 val screenshotCa = providers.gradleProperty("screenshotCa").orNull
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     if (screenshotCa == null) return@onVariants
-    val dir = layout.buildDirectory.dir("generated/screenshotCa/res").get().asFile
+    val dir = layout.buildDirectory.dir("generated/screenshotCa/${variant.name}/res").get().asFile
     File(dir, "raw").mkdirs()
     File(screenshotCa).copyTo(File(dir, "raw/screenshot_ca.pem"), overwrite = true)
     File(dir, "xml").mkdirs()
@@ -142,6 +205,8 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 // RealServerTest runs only with a built kydrive-server; a different binary must not reuse results.
 tasks.withType<Test>().configureEach {
     inputs.property("kydriveServerBin", providers.environmentVariable("KYDRIVE_SERVER_BIN").orElse(""))
+    inputs.files("brand-build.json", "brand-build-krotri.json", "src/play/res/values/colors.xml", "src/play/res/values-night/colors.xml")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 androidComponents.onVariants { variant ->
