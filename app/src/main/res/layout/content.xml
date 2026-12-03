@@ -84,5 +84,16 @@
             android:contentDescription="@string/link_progress"
             android:indeterminate="true"
             android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/link_operator_line"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:gravity="center"
+            android:maxWidth="420dp"
+            android:text="@string/operator_line"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorOnSurfaceVariant" />
     </LinearLayout>
 </FrameLayout>

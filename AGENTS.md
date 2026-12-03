@@ -107,12 +107,14 @@ Root owns the product contract, the build, CI and the policy documents beside th
 change the server must make goes in a separate `kydrive-server` PR.
 
 ## Local Contracts
-- The product name comes only from `app/brand-build.json`, ky-ui's generated brand build
-  input (`node <ky-ui>/scripts/brand.mjs > app/brand-build.json`). `app/build.gradle.kts`
-  makes `brand_name` (Krotri Drive) and `app_name`, the launcher label (Drive, owner
-  2026-12-01). Strings that name the product take `brand_name` as `%1$s` via
-  `Context.branded`, and layouts never show them directly (`SourceRulesTest`). The package
-  ID, Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
+- Display names, operator line and theme palette come from ky-ui's per-channel brand files
+  (`app/brand-build-krotri.json` for `play`; `app/brand-build.json` for `github` and `fdroid`).
+  `play` ships Krotri Drive (launcher label Drive, Heather Light/Dark in `app/src/play/res/`,
+  operator line `"Krotri is operated by busnes.app LLC. Built on Ky Technologies."`); `github`
+  and `fdroid` ship KyDrive (launcher label KyDrive, Busnes Light/Dark in `app/src/main/res/`,
+  `"Built on Ky Technologies."`). Strings that name the product take `brand_name` as `%1$s` via
+  `Context.branded`, and layouts never show formatted strings directly (`SourceRulesTest`). The
+  package ID (`org.kysecurity.drive`), Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
 - Linking is by QR code only (owner, 2026-11-15). The web app shows
   `kydrive://link?srv=<origin>&code=<code>`, optionally with `&pin=`. The code is single use, lasts 120 s and
   needs step-up to show. The app redeems it with `POST /api/devices/token`,

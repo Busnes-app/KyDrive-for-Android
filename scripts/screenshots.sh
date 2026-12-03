@@ -11,9 +11,15 @@ adb=$sdk/platform-tools/adb
 export ANDROID_AVD_HOME=${ANDROID_AVD_HOME:-$HOME/.android/avd}
 mkdir -p "$ANDROID_AVD_HOME"
 image="system-images;android-36;google_apis;x86_64"
-out=docs/screenshots
-# The app's on-screen name, from the same ky-ui brand-build.json Gradle reads.
-brand=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["products"]["kydrive"]["native"]["name"])' app/brand-build.json)
+channel=${1:-Play}
+case $channel in
+  Play)          brand_profile=krotri; brand_file=app/brand-build-krotri.json ;;
+  Github|Fdroid) brand_profile=ky;     brand_file=app/brand-build.json ;;
+  *) echo "Channel must be Play, Github or Fdroid." >&2; exit 1 ;;
+esac
+out="docs/screenshots/$brand_profile"
+# The app's on-screen name, from the same ky-ui brand-build file Gradle reads for this channel.
+brand=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["products"]["kydrive"]["native"]["name"])' "$brand_file")
 mkdir -p "$out"
 
 server=
@@ -24,8 +30,8 @@ if [ -n "${KYDRIVE_SERVER_BIN:-}" ]; then
   scripts/screenshot-server.sh start "$server"
   ca=("-PscreenshotCa=$server/ca.pem")
 fi
-./gradlew -q :app:assembleDebug -PallowScreenshots=true "${ca[@]}"
-apk=app/build/outputs/apk/debug/app-debug.apk
+./gradlew -q ":app:assemble${channel}Debug" -PallowScreenshots=true "${ca[@]}"
+apk="app/build/outputs/apk/${channel,,}/debug/app-${channel,,}-debug.apk"
 key() { "$adb" -s "$serial" shell input keyevent "$1"; }
 
 # Taps the centre of the first node whose text or content-desc is exactly $1.
