@@ -73,14 +73,14 @@ class SourceRulesTest {
         }
         if (isPlay) {
             assertEquals(listOf("Krotri Drive", "Drive"), listOf(BuildConfig.BRAND_NAME, launcherLabel))
-            assertEquals("Krotri is operated by busnes.app LLC. Built on Ky Technologies.", BuildConfig.OPERATOR_LINE)
+            assertEquals("Krotri is operated by busnes.app\u00a0LLC. Built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             assertTrue("operatorLine must not claim a trade name", !BuildConfig.OPERATOR_LINE.contains("trade name", ignoreCase = true))
             for (value in displayValues) {
                 assertTrue("Play flavor must not show Ky product name in '$value'", !kyProductNames.containsMatchIn(value))
             }
         } else {
             assertEquals(listOf("KyDrive", "KyDrive"), listOf(BuildConfig.BRAND_NAME, launcherLabel))
-            assertEquals("Built on Ky Technologies.", BuildConfig.OPERATOR_LINE)
+            assertEquals("Built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             for (value in displayValues) {
                 assertTrue("non-Play flavor (${BuildConfig.FLAVOR}) must not show Krotri in '$value'", !krotri.containsMatchIn(value))
             }
@@ -95,6 +95,16 @@ class SourceRulesTest {
         val layouts = File("src/main/res/layout").walkTopDown().filter { it.extension == "xml" }
         val shown = layouts.flatMap { f -> Regex("""@string/(\w+)""").findAll(f.readText()).map { "${f.name}: ${it.groupValues[1]}" } }
         assertEquals(emptyList<String>(), shown.filter { it.substringAfter(": ") in formatted }.toList())
+    }
+
+    @Test
+    fun legalLinksOnlyInKrotriBuilds() {
+        val urls = listOf(BuildConfig.EULA_URL, BuildConfig.PRIVACY_URL)
+        if (BuildConfig.BRAND_PROFILE == "krotri") {
+            assertEquals(listOf("https://krotri.com/eula.html", "https://krotri.com/privacy.html"), urls)
+        } else {
+            assertEquals(listOf("", ""), urls)
+        }
     }
 
     @Test

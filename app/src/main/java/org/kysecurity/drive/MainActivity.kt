@@ -88,6 +88,7 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.up).setOnClickListener { up() }
         findViewById<View>(R.id.more).setOnClickListener { more() }
         findViewById<View>(R.id.add).setOnClickListener { add() }
+        bindLegalFooter(findViewById(R.id.legal_footer))
         adapter = RowAdapter(::open, ::actions)
         findViewById<RecyclerView>(R.id.list).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)

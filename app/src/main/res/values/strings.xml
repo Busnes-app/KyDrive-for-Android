@@ -52,6 +52,9 @@
     <string name="link_signed_out_title">Signed out</string>
     <string name="link_signed_out_body">%1$s signed this phone out. Show a new code on a computer and scan it to link again.</string>
     <string name="link_scan">Scan the code</string>
+    <string name="legal_eula">EULA</string>
+    <string name="legal_privacy">Privacy Policy</string>
+    <string name="no_browser">No browser on this phone can open the page.</string>
     <string name="link_progress">Linking</string>
     <string name="link_confirm_title">Link this phone?</string>
     <string name="link_confirm_body">This links the phone to %1$s. Continue only if you opened Link a phone on that server yourself.</string>
