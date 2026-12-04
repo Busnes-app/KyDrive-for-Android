@@ -98,6 +98,16 @@ class SourceRulesTest {
     }
 
     @Test
+    fun legalLinksOnlyInKrotriBuilds() {
+        val urls = listOf(BuildConfig.EULA_URL, BuildConfig.PRIVACY_URL)
+        if (BuildConfig.BRAND_PROFILE == "krotri") {
+            assertEquals(listOf("https://krotri.com/eula.html", "https://krotri.com/privacy.html"), urls)
+        } else {
+            assertEquals(listOf("", ""), urls)
+        }
+    }
+
+    @Test
     fun brandPalettesMatchKyUiTokens() {
         val playLight = File("src/play/res/values/colors.xml").readText()
         val playDark = File("src/play/res/values-night/colors.xml").readText()

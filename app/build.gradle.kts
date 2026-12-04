@@ -52,6 +52,10 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
     buildConfigField("String", "BRAND_NAME", "\"$productName\"")
     buildConfigField("String", "OPERATOR_LINE", "\"$operatorLine\"")
     buildConfigField("String", "DEFAULT_THEME_PAIR", "\"$defaultThemePair\"")
+    // Krotri's legal pages, linked above the operator line; Ky builds have none.
+    val krotri = profile == "krotri"
+    buildConfigField("String", "EULA_URL", if (krotri) "\"https://krotri.com/eula.html\"" else "\"\"")
+    buildConfigField("String", "PRIVACY_URL", if (krotri) "\"https://krotri.com/privacy.html\"" else "\"\"")
     resValue("string", "brand_name", productName)
     // Under the phone icon: launcherLabel (Drive on Play/Krotri, KyDrive on Ky).
     resValue("string", "app_name", launcherLabel)
