@@ -66,6 +66,13 @@ class Api(
         }
     }
 
+    /** Exchanges a store-reviewer code at the compiled-in demo review helper, with no device credentials. */
+    fun exchangeReviewCode(path: String, code: String, app: String): JSONObject {
+        val payload = JSONObject().put("code", code).put("app", app).toString().toByteArray()
+        val conn = send("POST", path, mapOf("Content-Type" to "application/json"), payload, 0, payload.size, pin = null, credentials = false)
+        return conn.answer { if (it.isEmpty()) JSONObject() else parse(it) }
+    }
+
     internal fun call(method: String, path: String, type: String? = null, body: ByteArray? = null): JSONObject =
         open(method, path, type?.let { mapOf("Content-Type" to it) }.orEmpty(), body).answer { if (it.isEmpty()) JSONObject() else parse(it) }
 

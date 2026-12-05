@@ -20,11 +20,13 @@ fun safeBrandText(value: String, label: String): String = value.also {
 }
 
 @Suppress("UNCHECKED_CAST")
-fun brandNative(brand: Map<String, Any>, key: String): String = safeBrandText(
-    ((brand["products"] as Map<String, Map<String, Any>>).getValue("kydrive").getValue("native") as Map<String, String>)
+fun brandProductNative(brand: Map<String, Any>, product: String, key: String): String = safeBrandText(
+    ((brand["products"] as Map<String, Map<String, Any>>).getValue(product).getValue("native") as Map<String, String>)
         .getValue(key),
-    "kydrive.$key",
+    "$product.$key",
 )
+
+fun brandNative(brand: Map<String, Any>, key: String): String = brandProductNative(brand, "kydrive", key)
 
 @Suppress("UNCHECKED_CAST")
 fun brandString(brand: Map<String, Any>, key: String): String = safeBrandText(
@@ -47,14 +49,19 @@ val krotriBrand = loadBrand("brand-build-krotri.json")
 fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: String, brand: Map<String, Any>) {
     val productName = brandNative(brand, "name")
     val launcherLabel = brandNative(brand, "launcherLabel")
+    val accountName = brandProductNative(brand, "kyidentity", "name")
     val operatorLine = brandString(brand, "operatorLine")
     val defaultThemePair = brandDefaultThemePair(brand, profile)
     buildConfigField("String", "BRAND_PROFILE", "\"$profile\"")
     buildConfigField("String", "BRAND_NAME", "\"$productName\"")
+    buildConfigField("String", "ACCOUNT_NAME", "\"$accountName\"")
     buildConfigField("String", "OPERATOR_LINE", "\"$operatorLine\"")
     buildConfigField("String", "DEFAULT_THEME_PAIR", "\"$defaultThemePair\"")
-    // Krotri's legal pages, linked above the operator line; Ky builds have none.
+    // Krotri's hosted origin, legal pages and store-review pairing endpoint; Ky builds have none.
     val krotri = profile == "krotri"
+    buildConfigField("String", "HOSTED_SERVER", if (krotri) "\"https://drive.krotri.app\"" else "\"\"")
+    buildConfigField("String", "REVIEW_PAIR_URL", if (krotri) "\"https://id.demo.krotri.app/review/pair\"" else "\"\"")
+    buildConfigField("String", "REVIEW_APP_ORIGIN", if (krotri) "\"https://drive.demo.krotri.app\"" else "\"\"")
     buildConfigField("String", "EULA_URL", if (krotri) "\"https://krotri.com/eula.html\"" else "\"\"")
     buildConfigField("String", "PRIVACY_URL", if (krotri) "\"https://krotri.com/privacy.html\"" else "\"\"")
     resValue("string", "brand_name", productName)
