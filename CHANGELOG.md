@@ -2,6 +2,10 @@
 
 ## 0.1.2 — pending
 
+- Krotri (Play) builds show "Krotri, built on Ky Technologies." as the operator line in the
+  sign-in footer and About (was "Krotri is operated by busnes.app LLC. Built on Ky Technologies.").
+  Krotri is a registered d/b/a; ky-ui 0.19.1. F-Droid and GitHub builds are unchanged.
+
 - The app is now Krotri Drive: **Drive** under the icon, **Krotri Drive** in the
   app, its messages and the manual. The name comes from ky-ui's `brand-build.json`
   (`app/brand-build.json`). The package ID, Keystore aliases and stored data are unchanged.
