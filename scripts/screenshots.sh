@@ -120,7 +120,20 @@ for form in phone tablet; do
     "$adb" -s "$serial" shell cmd uimode night $night
     "$adb" -s "$serial" shell pm clear org.kysecurity.drive > /dev/null
     "$adb" -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
-    shot link "On a computer, open $brand"
+    if [ "$brand_profile" = krotri ]; then
+      shot link "Sign in to $brand"
+      tap "Try demo"
+      shot demo-files "Budget 2026.xlsx"
+      tap Shared
+      shot demo-shared "Finance"
+      tap Settings
+      shot demo-settings "Exit demo"
+      tap "Exit demo"
+      "$adb" -s "$serial" shell pm clear org.kysecurity.drive > /dev/null
+      "$adb" -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
+    else
+      shot link "On a computer, open $brand"
+    fi
     if [ -z "$server" ]; then
       tap Settings
       shot settings "Appearance"
@@ -178,4 +191,72 @@ for form in phone tablet; do
   wait $emu || true
   trap '[ -z "$server" ] || scripts/screenshot-server.sh stop "$server"' EXIT
 done
+
+# Generate an offline HTML gallery and Markdown summary for PR review.
+python3 -I - "$out" "$brand" "$channel" <<'PY'
+import html
+import sys
+from pathlib import Path
+
+out_dir = Path(sys.argv[1])
+brand = sys.argv[2]
+channel = sys.argv[3]
+profiles = ["phone-light", "phone-dark", "tablet-light", "tablet-dark"]
+pngs = sorted(p.name for p in out_dir.glob("*.png"))
+screens = []
+for name in pngs:
+    for prof in profiles:
+        prefix = prof + "-"
+        if name.startswith(prefix) and name.endswith(".png"):
+            screen = name[len(prefix):-4]
+            if screen not in screens:
+                screens.append(screen)
+
+rows = []
+for screen in screens:
+    cells = []
+    for prof in profiles:
+        fname = f"{prof}-{screen}.png"
+        if (out_dir / fname).is_file():
+            cells.append(
+                f'<figure><figcaption>{html.escape(prof)}</figcaption>'
+                f'<a href="{html.escape(fname)}"><img src="{html.escape(fname)}" loading="lazy" alt="{html.escape(screen)} ({html.escape(prof)})"></a></figure>'
+            )
+        else:
+            cells.append(f'<figure><figcaption>{html.escape(prof)}</figcaption><div class="missing">missing</div></figure>')
+    rows.append(f'<section><h2>{html.escape(screen)}</h2><div class="grid">{"".join(cells)}</div></section>')
+
+doc = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>{html.escape(brand)} ({html.escape(channel)}) Screen Gallery</title>
+<style>
+body{{font-family:system-ui,sans-serif;margin:24px;background:#111318;color:#eceef2}}
+h1{{margin:0 0 8px}}p.meta{{color:#a7afbe;margin:0 0 24px}}
+section{{margin:0 0 28px}}h2{{margin:0 0 10px;font-size:1.05rem;color:#c9d1e0}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}}
+figure{{margin:0;background:#1a1e26;border:1px solid #2b3140;border-radius:10px;padding:10px}}
+figcaption{{font-size:.82rem;color:#b8c0d0;margin-bottom:8px}}
+img{{width:100%;height:auto;border-radius:6px;display:block}}
+.missing{{padding:24px;text-align:center;color:#e06c75;font-size:.85rem}}
+</style></head><body>
+<h1>{html.escape(brand)} ({html.escape(channel)}) Screen Gallery</h1>
+<p class="meta">{len(pngs)} screenshots across {len(screens)} screens ({", ".join(profiles)}).</p>
+{"".join(rows)}
+</body></html>
+"""
+(out_dir / "index.html").write_text(doc, encoding="utf-8")
+
+summary_lines = [
+    f"### {brand} ({channel}) Screen Gallery",
+    "",
+    f"Captured **{len(pngs)}** PNGs across **{len(screens)}** screens (`phone-light`, `phone-dark`, `tablet-light`, `tablet-dark`) with offline `index.html`.",
+    "",
+    "| Screen | phone-light | phone-dark | tablet-light | tablet-dark |",
+    "| --- | --- | --- | --- | --- |",
+]
+for screen in screens:
+    marks = ["ok" if (out_dir / f"{prof}-{screen}.png").is_file() else "missing" for prof in profiles]
+    summary_lines.append(f"| `{screen}` | " + " | ".join(marks) + " |")
+(out_dir / "gallery-summary.md").write_text("\n".join(summary_lines) + "\n", encoding="utf-8")
+PY
+
 ls -1 "$out"

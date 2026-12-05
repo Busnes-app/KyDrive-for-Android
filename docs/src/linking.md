@@ -5,14 +5,16 @@ device token and signing key, so an administrator can revoke one phone independe
 
 ## Scan and confirm
 
-1. On another screen, sign in to the Krotri Drive web app using your ordinary account.
+1. On Krotri Drive, you can tap **Sign in with Krotri Account** to open Krotri Drive in your browser, or sign in on another screen using your ordinary account.
 2. Open **Settings → Phones & apps → Link a phone** and complete the server's step-up
    check. The server may label its device-management section differently in older versions.
-3. On Android, tap **Scan the code**. Allow camera access and scan the QR code displayed
-   by the server. The app scans QR codes; it does not accept a typed password or manual token.
+3. On Android, tap **Scan the code** (or **Enter pairing code** on Krotri Drive to paste a link or review code). Allow camera access and scan the QR code displayed
+   by the server.
 4. Read the server hostname in **Link this phone?**. Continue only if it is the server
    where you opened the link screen yourself, then tap **Link**.
 5. Wait for **Linked as …**. Open Settings to check the server and account.
+
+On Krotri Drive, you can also tap **Try demo** on the first-run screen to explore sample workspaces, folders, Trash, and Shared items offline on your device. Demo mode makes no network calls and stores nothing on disk; choose **Exit demo** in Settings when finished.
 
 The code is single-use and expires after two minutes. If it is already used or expired,
 show a fresh one and scan again. Do not send the QR code to someone else or attach it

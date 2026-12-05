@@ -33,11 +33,11 @@ data class LinkUri(val origin: String, val code: String, val pin: String? = null
             }
             val code = value.getValue("code").takeIf { CODE.matches(it) } ?: return null
             val pin = value["pin"]?.let { if (TlsPins.valid(it)) it else return null }
-            return LinkUri(origin(value.getValue("srv")) ?: return null, code, pin)
+            return LinkUri(parseOrigin(value.getValue("srv")) ?: return null, code, pin)
         }
 
-        private fun origin(text: String): String? {
-            val srv = uri(text) ?: return null
+        internal fun parseOrigin(text: String): String? {
+            val srv = uri(text.trim()) ?: return null
             val host = srv.host?.lowercase() ?: return null
             if (srv.scheme != "https" || srv.rawUserInfo != null || srv.rawQuery != null || srv.rawFragment != null) return null
             if (srv.rawPath.orEmpty() !in setOf("", "/")) return null

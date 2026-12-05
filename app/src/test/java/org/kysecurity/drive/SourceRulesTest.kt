@@ -98,12 +98,29 @@ class SourceRulesTest {
     }
 
     @Test
-    fun legalLinksOnlyInKrotriBuilds() {
-        val urls = listOf(BuildConfig.EULA_URL, BuildConfig.PRIVACY_URL)
+    fun legalLinksAndHostedConfigOnlyInKrotriBuilds() {
+        val urls = listOf(
+            BuildConfig.HOSTED_SERVER,
+            BuildConfig.REVIEW_PAIR_URL,
+            BuildConfig.REVIEW_APP_ORIGIN,
+            BuildConfig.EULA_URL,
+            BuildConfig.PRIVACY_URL,
+        )
         if (BuildConfig.BRAND_PROFILE == "krotri") {
-            assertEquals(listOf("https://krotri.com/eula.html", "https://krotri.com/privacy.html"), urls)
+            assertEquals(
+                listOf(
+                    "https://drive.krotri.app",
+                    "https://id.demo.krotri.app/review/pair",
+                    "https://drive.demo.krotri.app",
+                    "https://krotri.com/eula.html",
+                    "https://krotri.com/privacy.html",
+                ),
+                urls,
+            )
+            assertEquals("Krotri Account", BuildConfig.ACCOUNT_NAME)
         } else {
-            assertEquals(listOf("", ""), urls)
+            assertEquals(listOf("", "", "", "", ""), urls)
+            assertEquals("KyIdentity", BuildConfig.ACCOUNT_NAME)
         }
     }
 

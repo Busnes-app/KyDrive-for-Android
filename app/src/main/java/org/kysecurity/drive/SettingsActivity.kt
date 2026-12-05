@@ -55,7 +55,22 @@ class SettingsActivity : SecureActivity() {
 
     private fun showAccount() {
         val store = SessionStore(this)
-        val s = store.load() ?: return
+        val s = store.load()
+        if (s == null) {
+            if (!DemoMode.active) return
+            findViewById<View>(R.id.account).visibility = View.VISIBLE
+            findViewById<TextView>(R.id.server).setText(R.string.demo_mode)
+            findViewById<TextView>(R.id.user).text = DemoMode.DEMO_ACCOUNT
+            findViewById<TextView>(R.id.device).setText(R.string.demo_device)
+            findViewById<TextView>(R.id.unlink).apply {
+                setText(R.string.demo_exit)
+                setOnClickListener {
+                    DemoMode.exit()
+                    finish()
+                }
+            }
+            return
+        }
         findViewById<View>(R.id.account).visibility = View.VISIBLE
         findViewById<TextView>(R.id.server).text = s.host
         findViewById<TextView>(R.id.user).text = s.user

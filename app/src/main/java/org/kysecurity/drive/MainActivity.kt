@@ -11,7 +11,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -28,7 +30,13 @@ import org.kysecurity.drive.core.FileItem
 import org.kysecurity.drive.core.Folder
 import org.kysecurity.drive.core.Item
 import org.kysecurity.drive.core.LinkUri
+import org.kysecurity.drive.core.ManualLinkRejection
+import org.kysecurity.drive.core.ManualLinkRoute
+import org.kysecurity.drive.core.ManualLinkRouter
 import org.kysecurity.drive.core.MemoryPins
+import org.kysecurity.drive.core.ReviewExchangeResult
+import org.kysecurity.drive.core.ReviewFailure
+import org.kysecurity.drive.core.ReviewPairing
 import org.kysecurity.drive.core.TlsPin
 import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.Workspace
@@ -38,6 +46,7 @@ import java.io.IOException
 class MainActivity : SecureActivity() {
     private lateinit var store: SessionStore
     private var session: Session? = null
+    private var demoActive = false
     private var signedOut = false
     private var linking = false
 
@@ -84,7 +93,14 @@ class MainActivity : SecureActivity() {
         store = SessionStore(this)
         onBackPressedDispatcher.addCallback(this, back)
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        findViewById<TextView>(R.id.signin_account).apply {
+            text = getString(R.string.signin_account, BuildConfig.ACCOUNT_NAME)
+            setOnClickListener { openHostedAccountSignIn() }
+        }
+        findViewById<View>(R.id.enter_code).setOnClickListener { showEnterCodeDialog() }
         findViewById<View>(R.id.scan).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
+        findViewById<View>(R.id.scan_secondary).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
+        findViewById<View>(R.id.try_demo).setOnClickListener { startDemoMode() }
         findViewById<View>(R.id.up).setOnClickListener { up() }
         findViewById<View>(R.id.more).setOnClickListener { more() }
         findViewById<View>(R.id.add).setOnClickListener { add() }
@@ -103,6 +119,18 @@ class MainActivity : SecureActivity() {
             load()
             true
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { ReviewExchangeState.inFlight.collect { render() } }
+                launch {
+                    ReviewExchangeState.pendingOutcome.collect { outcome ->
+                        if (outcome != null && !isFinishing && !isDestroyed) {
+                            ReviewExchangeState.takeOutcome()?.let(::deliverReviewOutcome)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     override fun onResume() {
@@ -111,7 +139,8 @@ class MainActivity : SecureActivity() {
         Work.changed = ::load
         if (linking) return
         val loaded = store.load()
-        if (loaded != session) setSession(loaded)
+        val nowDemo = loaded == null && DemoMode.active
+        if (loaded != session || nowDemo != demoActive) setSession(loaded, nowDemo)
         render()
         load()
     }
@@ -126,7 +155,9 @@ class MainActivity : SecureActivity() {
     private var keyAsked = false
 
     private fun load() {
-        val s = session ?: return
+        val s = session
+        val demo = demoActive
+        if (s == null && !demo) return
         if (signedOut) return
         val place = stack.lastOrNull()
         val forTab = tab
@@ -135,25 +166,30 @@ class MainActivity : SecureActivity() {
         loadJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val api = s.api(this@MainActivity)
-                    // A phone linked before pinning learns the server's identity key here, over its pinned leaf.
-                    if (!keyAsked && s.pin?.identityKey == null) api.account().also { keyAsked = true }
-                    val d = Drive(api)
+                    val d: DriveBackend = if (demo) {
+                        DemoMode.backend() ?: throw IOException("demo ended")
+                    } else {
+                        val activeSession = checkNotNull(s)
+                        val api = activeSession.api(this@MainActivity)
+                        // A phone linked before pinning learns the server's identity key here, over its pinned leaf.
+                        if (!keyAsked && activeSession.pin?.identityKey == null) api.account().also { keyAsked = true }
+                        RealDriveBackend(Drive(api))
+                    }
                     val p = place ?: Place(getString(R.string.my_files), if (forTab == R.id.nav_files) d.personal() else null)
                     p to fetch(d, p)
                 }
             }
             setLoading(false)
-            if (session != s || tab != forTab) return@launch
+            if (session != s || demoActive != demo || tab != forTab) return@launch
             result.onSuccess { (p, rows) ->
                 if (place == null) stack += if (forTab == R.id.nav_files) p else p.copy(title = getString(R.string.nav_shared))
                 adapter.rows = rows
                 render()
-            }.onFailure { failed(s, it) }
+            }.onFailure { if (s != null) failed(s, it) }
         }
     }
 
-    private fun fetch(d: Drive, p: Place): List<Row> {
+    private fun fetch(d: DriveBackend, p: Place): List<Row> {
         val ws = p.workspace ?: return Row.sorted(
             d.workspaces().filter { it.kind == "shared" }.map { Row.Space(it) } + d.sharedWithMe().map { Row.Direct(it) },
         )
@@ -197,6 +233,15 @@ class MainActivity : SecureActivity() {
 
     /** Opens [f] in another app, streamed from the server; nothing is written to disk. */
     private fun view(f: FileItem) {
+        if (demoActive) {
+            val preview = DemoMode.backend()?.previewText(f.id) ?: return
+            MaterialAlertDialogBuilder(this)
+                .setTitle(f.name)
+                .setMessage(preview)
+                .setPositiveButton(R.string.demo_preview_close, null)
+                .show()
+            return
+        }
         val s = session ?: return
         val uri = OpenProvider.uri(this, s, f)
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, OpenProvider.mimeType(f.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -209,6 +254,10 @@ class MainActivity : SecureActivity() {
 
     /** A directly shared file is listed without its revision and digest; fetch them first. */
     private fun fileThen(id: String, then: (FileItem) -> Unit) {
+        if (demoActive) {
+            DemoMode.backend()?.file(id)?.let(then)
+            return
+        }
         val s = session ?: return
         lifecycleScope.launch {
             withContext(Dispatchers.IO) { runCatching { Drive(s.api(this@MainActivity)).file(id) } }
@@ -270,8 +319,10 @@ class MainActivity : SecureActivity() {
     }
 
     /** Asks for a name the server will take; [done] runs off the main thread. */
-    private fun askName(title: Int, value: String, done: (Drive, String) -> Unit) {
-        val s = session ?: return
+    private fun askName(title: Int, value: String, done: (DriveBackend, String) -> Unit) {
+        val s = session
+        val demo = demoActive
+        if (s == null && !demo) return
         val field = privateText(this, value)
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(title)
@@ -286,7 +337,14 @@ class MainActivity : SecureActivity() {
                 return@setOnClickListener
             }
             dialog.dismiss()
-            mutate(s) { done(Drive(s.api(this@MainActivity)), name) }
+            mutate(s) {
+                val d: DriveBackend = if (demo) {
+                    DemoMode.backend() ?: throw IOException("demo ended")
+                } else {
+                    RealDriveBackend(Drive(checkNotNull(s).api(this@MainActivity)))
+                }
+                done(d, name)
+            }
         }
     }
 
@@ -306,14 +364,21 @@ class MainActivity : SecureActivity() {
     }
 
     private fun trash(item: Item, trashed: Boolean) {
-        val s = session ?: return
+        val s = session
+        val demo = demoActive
+        if (s == null && !demo) return
         mutate(s, if (trashed) getString(R.string.moved_to_trash, item.name) else getString(R.string.restored, item.name), undo = if (trashed) ({ trash(item, false) }) else null) {
-            Drive(s.api(this@MainActivity)).trash(item, trashed)
+            val d: DriveBackend = if (demo) {
+                DemoMode.backend() ?: throw IOException("demo ended")
+            } else {
+                RealDriveBackend(Drive(checkNotNull(s).api(this@MainActivity)))
+            }
+            d.trash(item, trashed)
         }
     }
 
     /** Runs a quick change, then reloads. */
-    private fun mutate(s: Session, done: String? = null, undo: (() -> Unit)? = null, block: () -> Unit) {
+    private fun mutate(s: Session?, done: String? = null, undo: (() -> Unit)? = null, block: () -> Unit) {
         lifecycleScope.launch {
             withContext(Dispatchers.IO) { runCatching(block) }
                 .onSuccess {
@@ -324,14 +389,30 @@ class MainActivity : SecureActivity() {
                         bar.show()
                     }
                 }
-                .onFailure { failed(s, it) }
+                .onFailure { if (s != null) failed(s, it) }
         }
     }
 
     private fun upload(uris: List<Uri>) {
-        val s = session ?: return
         val p = stack.lastOrNull() ?: return
         val ws = p.workspace ?: return
+        if (demoActive) {
+            val demo = DemoMode.backend() ?: return
+            for (uri in uris) {
+                val (name, size) = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+                    if (!it.moveToFirst()) null else it.getString(0).orEmpty() to (if (it.isNull(1)) -1L else it.getLong(1))
+                } ?: ("" to -1L)
+                if (!Drive.validName(name) || size < 0) {
+                    snack(getString(R.string.cannot_upload, name.ifEmpty { getString(R.string.this_file) }))
+                    continue
+                }
+                demo.addDemoFile(ws.id, p.folder, name, size)
+                snack(getString(R.string.uploaded, name))
+            }
+            load()
+            return
+        }
+        val s = session ?: return
         val app = applicationContext
         for (uri in uris) {
             val (name, size) = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
@@ -351,6 +432,10 @@ class MainActivity : SecureActivity() {
     }
 
     private fun saveAs(f: FileItem) {
+        if (demoActive) {
+            snack(getString(R.string.demo_saved_offline))
+            return
+        }
         saving = f
         saver.launch(f.name)
     }
@@ -386,8 +471,9 @@ class MainActivity : SecureActivity() {
      * Every change of account goes through here, so nothing the previous one listed stays on
      * screen or pending: not its rows, its folders or a save waiting for a destination.
      */
-    private fun setSession(next: Session?) {
+    private fun setSession(next: Session?, demo: Boolean = false) {
         session = next
+        demoActive = demo && next == null
         signedOut = false
         stacks.clear()
         loadJob?.cancel()
@@ -397,13 +483,93 @@ class MainActivity : SecureActivity() {
 
     // ---- linking ----
 
+    private fun openHostedAccountSignIn() {
+        val base = BuildConfig.HOSTED_SERVER.trimEnd('/')
+        if (base.isEmpty()) return
+        val uri = Uri.parse("$base/api/sso/kysignon/login")
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+            snack(getString(R.string.signin_account_opened))
+        } catch (_: ActivityNotFoundException) {
+            snack(getString(R.string.no_browser))
+        }
+    }
+
+    private fun showEnterCodeDialog() {
+        val field = privateText(this, "").apply {
+            setHint(R.string.enter_pairing_code_hint)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.enter_pairing_code)
+            .setView(LinearLayout(this).apply { setPadding(48, 16, 48, 0); addView(field, LinearLayout.LayoutParams(-1, -2)) })
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.enter_pairing_code_positive) { _, _ ->
+                val raw = field.text.toString()
+                when (val route = ManualLinkRouter.route(raw, BuildConfig.REVIEW_PAIR_URL, BuildConfig.REVIEW_APP_ORIGIN)) {
+                    is ManualLinkRoute.Rejected -> snack(rejectionMessage(route.reason))
+                    is ManualLinkRoute.Normal -> confirmLink(route.link)
+                    is ManualLinkRoute.Review -> exchangeReviewCode(route)
+                }
+            }
+            .show()
+    }
+
+    private fun rejectionMessage(reason: ManualLinkRejection): String = when (reason) {
+        ManualLinkRejection.EMPTY -> getString(R.string.review_code_empty)
+        ManualLinkRejection.MALFORMED_REVIEW_CODE -> getString(R.string.review_code_malformed)
+        ManualLinkRejection.REVIEW_UNAVAILABLE -> getString(R.string.review_code_unavailable)
+        ManualLinkRejection.DEMO_ORIGIN_REQUIRES_REVIEW_CODE -> getString(R.string.review_demo_requires_code)
+        ManualLinkRejection.INVALID_LINK -> branded(R.string.link_not_a_code)
+    }
+
+    private fun exchangeReviewCode(route: ManualLinkRoute.Review) {
+        if (!ReviewExchangeState.tryBegin()) return
+        Work.launch {
+            var outcome: ReviewExchangeResult? = null
+            try {
+                outcome = ReviewPairing.exchange(route) { origin -> driveApi(origin) }
+            } finally {
+                ReviewExchangeState.finish(outcome)
+            }
+        }
+    }
+
+    private fun deliverReviewOutcome(outcome: ReviewExchangeResult) {
+        when (outcome) {
+            is ReviewExchangeResult.Ready -> confirmLink(outcome.link)
+            is ReviewExchangeResult.Failed -> snack(
+                when (outcome.reason) {
+                    ReviewFailure.INVALID_CODE -> getString(R.string.review_code_rejected)
+                    ReviewFailure.ORIGIN_MISMATCH -> getString(R.string.review_origin_mismatch)
+                    ReviewFailure.INVALID_RESPONSE -> getString(R.string.review_invalid_response)
+                    ReviewFailure.UNREACHABLE -> getString(R.string.review_unreachable)
+                },
+            )
+        }
+    }
+
+    private fun startDemoMode() {
+        if (!DemoMode.enter(this)) return
+        setSession(null, demo = true)
+        render()
+        load()
+    }
+
     private fun scanned(text: String) {
         val link = LinkUri.parse(text) ?: return snack(branded(R.string.link_not_a_code))
+        confirmLink(link)
+    }
+
+    private fun confirmLink(link: LinkUri) {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.link_confirm_title)
             .setMessage(getString(R.string.link_confirm_body, link.host))
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.link_confirm) { _, _ -> link(link) }
+            .setPositiveButton(R.string.link_confirm) { _, _ ->
+                DemoMode.exit()
+                demoActive = false
+                link(link)
+            }
             .show()
     }
 
@@ -475,14 +641,20 @@ class MainActivity : SecureActivity() {
 
     private fun render() {
         val s = session
-        val linked = s != null && !signedOut
+        val linked = (s != null && !signedOut) || demoActive
+        val krotri = BuildConfig.HOSTED_SERVER.isNotEmpty()
+        val busy = linking || ReviewExchangeState.inFlight.value
         val p = stack.lastOrNull()
         fun View.shown(on: Boolean) { visibility = if (on) View.VISIBLE else View.GONE }
         findViewById<View>(R.id.link).shown(!linked)
         findViewById<View>(R.id.nav).shown(linked)
         findViewById<View>(R.id.list).shown(linked && adapter.rows.isNotEmpty())
-        findViewById<View>(R.id.scan).shown(!linking)
-        findViewById<View>(R.id.linking).shown(linking)
+        findViewById<View>(R.id.signin_account).shown(!linked && krotri && !busy)
+        findViewById<View>(R.id.enter_code).shown(!linked && krotri && !busy)
+        findViewById<View>(R.id.scan).shown(!linked && !krotri && !busy)
+        findViewById<View>(R.id.scan_secondary).shown(!linked && krotri && !busy)
+        findViewById<View>(R.id.try_demo).shown(!linked && krotri && !signedOut && !busy)
+        findViewById<View>(R.id.linking).shown(!linked && busy)
         findViewById<View>(R.id.up).shown(linked && stack.size > 1)
         findViewById<View>(R.id.more).shown(linked && p != null)
         findViewById<View>(R.id.add).shown(linked && p != null && p.workspace != null && p.writable && !p.trash)
@@ -502,9 +674,16 @@ class MainActivity : SecureActivity() {
                 else -> R.string.empty_folder
             },
         )
-        findViewById<TextView>(R.id.link_title).setText(if (signedOut) R.string.link_signed_out_title else R.string.link_title)
-        findViewById<TextView>(R.id.link_body).text =
-            if (signedOut && s != null) getString(R.string.link_signed_out_body, s.host) else branded(R.string.link_body)
+        findViewById<TextView>(R.id.link_title).text = when {
+            signedOut -> getString(R.string.link_signed_out_title)
+            krotri -> branded(R.string.signin_title)
+            else -> getString(R.string.link_title)
+        }
+        findViewById<TextView>(R.id.link_body).text = when {
+            signedOut && s != null -> getString(R.string.link_signed_out_body, s.host)
+            krotri -> getString(R.string.signin_body, BuildConfig.ACCOUNT_NAME)
+            else -> branded(R.string.link_body)
+        }
     }
 
     private fun placeRail() {

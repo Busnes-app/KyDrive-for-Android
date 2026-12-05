@@ -116,11 +116,18 @@ change the server must make goes in a separate `kydrive-server` PR.
   `"Built on Ky Technologies."`). Strings that name the product take `brand_name` as `%1$s` via
   `Context.branded`, and layouts never show formatted strings directly (`SourceRulesTest`). The
   package ID (`org.kysecurity.drive`), Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
-- Linking is by QR code only (owner, 2026-11-15). The web app shows
-  `kydrive://link?srv=<origin>&code=<code>`, optionally with `&pin=`. The code is single use, lasts 120 s and
-  needs step-up to show. The app redeems it with `POST /api/devices/token`,
-  `grant=qr&code=&name=&platform=android`. There is no sign-in on the phone and no
-  confirm-a-number step.
+- Linking is by QR code (`kydrive://link?srv=<origin>&code=<code>`, optionally with `&pin=`)
+  on Ky (`github`/`fdroid`) builds, redeemed with `POST /api/devices/token`,
+  `grant=qr&code=&name=&platform=android`. On Krotri (`play`) builds, the unlinked screen adds
+  browser sign-in (**Sign in with Krotri Account** -> `https://drive.krotri.app/api/sso/kysignon/login`,
+  no server address field, standalone without Krotri Auth), **Enter pairing code** (`core/ReviewPairing.kt`
+  + `Api.exchangeReviewCode`, routing `KR-` 100+-bit Crockford review codes exclusively to compiled-in
+  `https://id.demo.krotri.app/review/pair`, requiring returned `origin` and `kydrive://link` payload
+  to match `https://drive.demo.krotri.app`, failing closed on malformed `KR-` codes, refusing normal
+  links for the demo origin, and delivering outcomes via process-scoped `ReviewExchangeState`), and
+  offline in-memory **Try demo** (`DemoDrive.kt` / `DemoMode`, zero network/disk/Keystore writes,
+  **Exit demo** in Settings). Ky builds leave `HOSTED_SERVER`, `REVIEW_PAIR_URL` and `REVIEW_APP_ORIGIN`
+  empty and keep their sign-in screen unchanged.
 - The `kyd_` device token is encrypted under a non-exportable Android Keystore AES-GCM key,
   stored in `noBackupFilesDir`. It is never logged, put in a URL or shown.
 - Every token request is signed (owner, 2026-11-16): `DeviceSigningKey` makes a P-256

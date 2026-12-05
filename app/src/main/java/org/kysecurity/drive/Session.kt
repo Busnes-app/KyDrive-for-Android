@@ -93,6 +93,8 @@ class SessionStore(context: Context) {
     /** Crypto-shreds everything this app holds. Idempotent; safe to call when unlinked. */
     fun wipe(): Unit = synchronized(LOCK) {
         cached = null
+        DemoMode.exit()
+        ReviewExchangeState.reset()
         marker.createNewFile()
         OpenProvider.forget()
         Lock.forget(app)

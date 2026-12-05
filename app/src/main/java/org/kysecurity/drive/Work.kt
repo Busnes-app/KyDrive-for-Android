@@ -36,6 +36,11 @@ object Work {
             }
         }
     }
+
+    /** Runs a short process-scoped task (such as review-code exchange) that survives Activity recreation. */
+    fun launch(block: suspend () -> Unit) {
+        scope.launch { block() }
+    }
 }
 
 /** [id] with the product name (`brand_name`) as `%1$s`, then [args]. */
