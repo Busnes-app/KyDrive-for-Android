@@ -204,9 +204,8 @@ change the server must make goes in a separate `kydrive-server` PR.
 ## Verification
 
 - Merge gate `ci-unit` requires every application CI job in `.github/workflows/ci.yml` to succeed on pull requests and merge-queue candidates.
-- `ci-lock-recreation` runs `LockRecreationTest` on an Android emulator and proves stale setup gates the replacement activity after the original lifecycle coroutine is cancelled.
-- `./gradlew testDebugUnitTest lintDebug checkExportedComponentsDebug assembleRelease`
-  is what CI runs. `SourceRulesTest` checks the rules above that a reviewer would
+- `ci-lock-recreation` runs `LockRecreationTest` on an Android emulator on non-draft pull requests, `main`, and merge-queue candidates, prebuilding test APKs while the cached API 36 system image boots, and proves stale setup gates the replacement activity after the original lifecycle coroutine is cancelled.
+- CI runs `./gradlew testPlayDebugUnitTest testGithubDebugUnitTest testFdroidDebugUnitTest lintPlayDebug lintGithubDebug lintFdroidDebug compilePlayDebugAndroidTestKotlin resolveAndroidTestDependencies checkExportedComponents{Play,Github,Fdroid}{Debug,Release}` in `ci-unit-tests` (warming the UTP/androidTest dependency cache for read-only emulator jobs) and `./gradlew :app:assembleRelease -x lintVitalPlayRelease -x lintVitalGithubRelease -x lintVitalFdroidRelease` in `ci-release-build` (full lint already runs in `ci-unit-tests`). `SourceRulesTest` checks the rules above that a reviewer would
   otherwise have to remember: no logging, every activity extends `SecureActivity` (zxing's
   scanner calls `secureWindow` instead), `core` has no Android imports, and the backup and
   TLS settings in the manifest and `res/xml`.
