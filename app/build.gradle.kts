@@ -137,6 +137,9 @@ android {
 
     lint {
         abortOnError = true
+        // Every fatal check targets production code, manifests, and layouts; skipping test sources
+        // avoids redundant lintAnalyze*Test tasks across flavors in CI.
+        ignoreTestSources = true
         fatal += listOf(
             "UnknownIssueId",
             "ExportedService",
@@ -219,6 +222,31 @@ tasks.withType<Test>().configureEach {
     inputs.property("kydriveServerBin", providers.environmentVariable("KYDRIVE_SERVER_BIN").orElse(""))
     inputs.files("brand-build.json", "brand-build-krotri.json", "src/play/res/values/colors.xml", "src/play/res/values-night/colors.xml")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+// Pre-resolves UTP and Play androidTest Maven artifacts so ci-unit-tests warms the shared Gradle
+// cache and parallel read-only emulator jobs (ci-tls-floor, ci-lock-recreation) do not hit Maven
+// Central simultaneously.
+tasks.register("resolveAndroidTestDependencies") {
+    group = "verification"
+    description = "Resolves UTP and playDebugAndroidTest external Maven artifacts into the Gradle cache."
+    val files = project.objects.fileCollection()
+    configurations.matching { cfg ->
+        cfg.isCanBeResolved && (
+            cfg.name.startsWith("unified-test-platform") ||
+                cfg.name == "playDebugAndroidTestCompileClasspath" ||
+                cfg.name == "playDebugAndroidTestRuntimeClasspath"
+            )
+    }.configureEach {
+        files.from(
+            incoming.artifactView {
+                componentFilter { it is org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+            }.files,
+        )
+    }
+    doLast {
+        require(files.files.isNotEmpty()) { "Expected UTP/androidTest artifacts to resolve, got 0" }
+    }
 }
 
 androidComponents.onVariants { variant ->
