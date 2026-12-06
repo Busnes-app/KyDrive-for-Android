@@ -16,7 +16,9 @@ import org.junit.Assert.assertTrue
 class LargeFontNarrowScreen : AutoCloseable {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val oldScale = shell("settings get system font_scale").trim()
+    private val oldScaleValue = oldScale.toFloatOrNull() ?: 1f
     private val oldSize = Regex("Override size: (\\d+x\\d+)").find(shell("wm size"))?.groupValues?.get(1)
+    private val oldWidthDp = instrumentation.targetContext.applicationContext.resources.configuration.screenWidthDp
 
     init {
         val (width, height) = Regex("Physical size: (\\d+)x(\\d+)").find(shell("wm size"))!!.destructured
@@ -29,7 +31,10 @@ class LargeFontNarrowScreen : AutoCloseable {
     override fun close() {
         shell(if (oldScale == "null") "settings delete system font_scale" else "settings put system font_scale $oldScale")
         shell("wm size ${oldSize ?: "reset"}")
-        awaitConfig { it.fontScale.toString() == oldScale || (oldScale == "null" && it.fontScale == 1f) }
+        awaitConfig {
+            kotlin.math.abs(it.fontScale - oldScaleValue) < 0.01f && it.screenWidthDp == oldWidthDp
+        }
+        instrumentation.waitForIdleSync()
     }
 
     private fun awaitConfig(ready: (android.content.res.Configuration) -> Boolean) {
