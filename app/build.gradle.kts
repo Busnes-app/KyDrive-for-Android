@@ -231,13 +231,17 @@ tasks.register("resolveAndroidTestDependencies") {
     group = "verification"
     description = "Resolves UTP and playDebugAndroidTest external Maven artifacts into the Gradle cache."
     val files = project.objects.fileCollection()
+    val matchedUtp = mutableListOf<String>()
     configurations.matching { cfg ->
         cfg.isCanBeResolved && (
-            cfg.name.startsWith("unified-test-platform") ||
+            cfg.name.contains("unified-test-platform") ||
                 cfg.name == "playDebugAndroidTestCompileClasspath" ||
                 cfg.name == "playDebugAndroidTestRuntimeClasspath"
             )
     }.configureEach {
+        if (name.contains("unified-test-platform")) {
+            matchedUtp += name
+        }
         files.from(
             incoming.artifactView {
                 componentFilter { it is org.gradle.api.artifacts.component.ModuleComponentIdentifier }
@@ -245,7 +249,17 @@ tasks.register("resolveAndroidTestDependencies") {
         )
     }
     doLast {
-        require(files.files.isNotEmpty()) { "Expected UTP/androidTest artifacts to resolve, got 0" }
+        require(matchedUtp.isNotEmpty()) {
+            "Expected at least one AGP unified-test-platform configuration to warm UTP artifacts, found none"
+        }
+        val resolved = files.files
+        require(resolved.isNotEmpty()) { "Expected UTP/androidTest artifacts to resolve, got 0" }
+        logger.lifecycle(
+            "Resolved {} external instrumentation/UTP artifacts across {} UTP configs: {}",
+            resolved.size,
+            matchedUtp.size,
+            matchedUtp.sorted(),
+        )
     }
 }
 
