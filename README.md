@@ -43,8 +43,24 @@ generated HTML is not committed. This builds documentation without running Andro
 
 ## Build
 
+Branding (`brand`: `krotri` / `ky`) is separated from distribution channel (`channel`: `play` / `github` / `fdroid`), producing four valid variants that all share `org.kysecurity.drive` and carry zero Google Play Services:
+
+| Variant | Brand | Channel | Launcher label | Default theme |
+| --- | --- | --- | --- | --- |
+| `krotriPlay` | Krotri Drive | Google Play | `Drive` | Heather (Light / Dark) |
+| `krotriGithub` | Krotri Drive | GitHub Releases | `Drive` | Heather (Light / Dark) |
+| `krotriFdroid` | Krotri Drive | Krotri F-Droid repo | `Drive` | Heather (Light / Dark) |
+| `kyFdroid` | KyDrive | Main F-Droid repo | `KyDrive` | Busnes (Light / Dark) |
+
 ```sh
-./gradlew testDebugUnitTest lintDebug checkExportedComponentsDebug checkExportedComponentsRelease assembleRelease
+./gradlew \
+  testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest \
+  lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug \
+  checkExportedComponentsKrotriPlayDebug checkExportedComponentsKrotriGithubDebug \
+  checkExportedComponentsKrotriFdroidDebug checkExportedComponentsKyFdroidDebug \
+  checkExportedComponentsKrotriPlayRelease checkExportedComponentsKrotriGithubRelease \
+  checkExportedComponentsKrotriFdroidRelease checkExportedComponentsKyFdroidRelease \
+  assembleRelease
 ```
 
 Needs JDK 25 and the Android SDK (API 36.1); the app runs on Android 12 (API 31) or newer.

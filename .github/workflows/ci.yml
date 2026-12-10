@@ -45,12 +45,14 @@ jobs:
       - name: unit tests, lint, exported-component gate
         run: >-
           ./gradlew
-          testPlayDebugUnitTest testGithubDebugUnitTest testFdroidDebugUnitTest
-          lintPlayDebug lintGithubDebug lintFdroidDebug
-          compilePlayDebugAndroidTestKotlin
+          testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest
+          lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug
+          compileKrotriPlayDebugAndroidTestKotlin compileKyFdroidDebugAndroidTestKotlin
           resolveAndroidTestDependencies
-          checkExportedComponentsPlayDebug checkExportedComponentsGithubDebug checkExportedComponentsFdroidDebug
-          checkExportedComponentsPlayRelease checkExportedComponentsGithubRelease checkExportedComponentsFdroidRelease
+          checkExportedComponentsKrotriPlayDebug checkExportedComponentsKrotriGithubDebug
+          checkExportedComponentsKrotriFdroidDebug checkExportedComponentsKyFdroidDebug
+          checkExportedComponentsKrotriPlayRelease checkExportedComponentsKrotriGithubRelease
+          checkExportedComponentsKrotriFdroidRelease checkExportedComponentsKyFdroidRelease
       - name: dependency verification metadata is unchanged
         run: git diff --exit-code -- gradle/verification-metadata.xml
       - name: unit test report
@@ -83,7 +85,7 @@ jobs:
       - name: fuzz LinkUri.parse
         env:
           JAZZER_FUZZ: '1'
-        run: ./gradlew testPlayDebugUnitTest --tests 'org.kysecurity.drive.core.LinkUriFuzzTest'
+        run: ./gradlew testKrotriPlayDebugUnitTest --tests 'org.kysecurity.drive.core.LinkUriFuzzTest'
       # A finding is written beside the seed inputs; keep it to reproduce.
       - name: keep a finding
         if: failure()
@@ -117,15 +119,22 @@ jobs:
       - name: assemble release
         run: >-
           ./gradlew :app:assembleRelease
-          -x lintVitalPlayRelease -x lintVitalGithubRelease -x lintVitalFdroidRelease
+          -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease
+          -x lintVitalKrotriFdroidRelease -x lintVitalKyFdroidRelease
       - name: no Google Play Services or Firebase code
         run: |
           set -euo pipefail
-          for flavor in play github fdroid; do
-            mapping="app/build/outputs/mapping/${flavor}Release/mapping.txt"
+          for variant in krotriPlay krotriGithub krotriFdroid kyFdroid; do
+            mapping="app/build/outputs/mapping/${variant}Release/mapping.txt"
             test -f "$mapping"
             if grep -qE '^com\.google\.(firebase|android\.gms|mlkit)\.' "$mapping"; then
-              echo "The ${flavor} release build contains proprietary Google code; F-Droid will refuse it." >&2
+              echo "The ${variant} release build contains proprietary Google code." >&2
+              exit 1
+            fi
+          done
+          for forbidden in kyPlay kyGithub; do
+            if [ -e "app/build/outputs/mapping/${forbidden}Release" ] || [ -e "app/build/outputs/apk/${forbidden}" ]; then
+              echo "Forbidden variant ${forbidden} was produced." >&2
               exit 1
             fi
           done
@@ -134,8 +143,10 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile
-          apks = list(Path('app/build/outputs/apk').glob('*/release/*.apk'))
-          assert len(apks) >= 3, f'expected release APKs for all 3 flavors, found {apks}'
+          apks = sorted(Path('app/build/outputs/apk').glob('*/release/*.apk'))
+          expected = {'krotriPlay', 'krotriGithub', 'krotriFdroid', 'kyFdroid'}
+          found = {apk.parents[1].name for apk in apks}
+          assert found == expected and len(apks) == 4, f'expected release APKs for {expected}, found {apks}'
           for apk in apks:
               with ZipFile(apk) as archive:
                   fixtures = [p for p in archive.namelist() if Path(p).suffix in {'.pem', '.key', '.crt', '.p12', '.jks'}]
@@ -183,12 +194,12 @@ jobs:
       - name: client against the real server
         env:
           KYDRIVE_SERVER_BIN: ${{ runner.temp }}/kydrive-server
-        run: ./gradlew testPlayDebugUnitTest --tests '*RealServerTest'
+        run: ./gradlew testKrotriPlayDebugUnitTest --tests '*RealServerTest'
       # A missing binary skips the tests rather than failing them; this job must run them.
       - name: real-server tests ran
         run: |
           set -euo pipefail
-          report=app/build/test-results/testPlayDebugUnitTest/TEST-org.kysecurity.drive.core.RealServerTest.xml
+          report=app/build/test-results/testKrotriPlayDebugUnitTest/TEST-org.kysecurity.drive.core.RealServerTest.xml
           grep -q 'skipped="0"' "$report"
           ! grep -q 'tests="0"' "$report"
 
@@ -217,11 +228,11 @@ jobs:
           cache-read-only: true
       - name: tune Gradle memory and parallelism for CI
         run: mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}" && printf 'org.gradle.parallel=true\norg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8\n' > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-      # Builds both APKs while the system image restores and the emulator boots; connectedPlayDebugAndroidTest
+      # Builds both APKs while the system image restores and the emulator boots; connectedKrotriPlayDebugAndroidTest
       # waits for this build and then installs the already-assembled APKs.
       - name: assemble the test APKs in the background
         run: |
-          nohup sh -c './gradlew :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest -PscreenshotCa=app/src/test/resources/tls/ca.pem > /tmp/assemble.log 2>&1; echo $? > /tmp/assemble.rc' > /dev/null 2>&1 &
+          nohup sh -c './gradlew :app:assembleKrotriPlayDebug :app:assembleKrotriPlayDebugAndroidTest -PscreenshotCa=app/src/test/resources/tls/ca.pem > /tmp/assemble.log 2>&1; echo $? > /tmp/assemble.rc' > /dev/null 2>&1 &
       - name: cache Android API 36 emulator system image
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -245,7 +256,7 @@ jobs:
             cat /tmp/assemble.log
             if [ "$(cat /tmp/assemble.rc)" != 0 ]; then echo "assembling the test APKs failed" >&2; exit 1; fi
             adb shell wm dismiss-keyguard || true
-            ./gradlew connectedPlayDebugAndroidTest -PscreenshotCa=app/src/test/resources/tls/ca.pem -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.drive.CertFloorDeviceTest
+            ./gradlew connectedKrotriPlayDebugAndroidTest -PscreenshotCa=app/src/test/resources/tls/ca.pem -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.drive.CertFloorDeviceTest
       # An APK without the fixture CA skips these tests rather than failing them; this job must run them.
       - name: certificate-floor tests ran
         run: |
@@ -287,7 +298,7 @@ jobs:
         run: mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}" && printf 'org.gradle.parallel=true\norg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8\n' > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - name: assemble the test APKs in the background
         run: |
-          nohup sh -c './gradlew :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest > /tmp/assemble.log 2>&1; echo $? > /tmp/assemble.rc' > /dev/null 2>&1 &
+          nohup sh -c './gradlew :app:assembleKrotriPlayDebug :app:assembleKrotriPlayDebugAndroidTest > /tmp/assemble.log 2>&1; echo $? > /tmp/assemble.rc' > /dev/null 2>&1 &
       - name: cache Android API 36 emulator system image
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -311,7 +322,7 @@ jobs:
             cat /tmp/assemble.log
             if [ "$(cat /tmp/assemble.rc)" != 0 ]; then echo "assembling the test APKs failed" >&2; exit 1; fi
             adb shell wm dismiss-keyguard || true
-            ./gradlew connectedPlayDebugAndroidTest
+            ./gradlew connectedKrotriPlayDebugAndroidTest
       - run: git diff --exit-code -- gradle/verification-metadata.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

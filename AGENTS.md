@@ -107,18 +107,23 @@ Root owns the product contract, the build, CI and the policy documents beside th
 change the server must make goes in a separate `kydrive-server` PR.
 
 ## Local Contracts
-- Display names, operator line and theme palette come from ky-ui's per-channel brand files
-  (`app/brand-build-krotri.json` for `play`; `app/brand-build.json` for `github` and `fdroid`).
-  `play` ships Krotri Drive (launcher label Drive, Heather Light/Dark and Krotri launcher icons in
-  `app/src/play/res/`, Play listing art in `store/play/en-US/images/`, operator line `"Krotri, built
-  on Ky Technologies."`); `github` and `fdroid` ship KyDrive
-  (launcher label KyDrive, Busnes Light/Dark and Ky launcher icons in `app/src/main/res/`,
-  `"Built on Ky Technologies."`). Strings that name the product take `brand_name` as `%1$s` via
-  `Context.branded`, and layouts never show formatted strings directly (`SourceRulesTest`). The
-  package ID (`org.kysecurity.drive`), Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
+- Flavor dimensions are split into `brand` (`krotri` / `ky`) × `channel` (`play` / `github` / `fdroid`),
+  filtered via `androidComponents.beforeVariants` to the four valid variants: `krotriPlay` (Google Play),
+  `krotriGithub` (GitHub Releases, Google-free), `krotriFdroid` (Krotri F-Droid repo, Google-free), and
+  `kyFdroid` (main F-Droid repo, Google-free). `kyPlay` and `kyGithub` are disabled.
+- Display names, operator line and theme palette come from ky-ui's per-brand files
+  (`app/brand-build-krotri.json` for `krotri`; `app/brand-build.json` for `ky`).
+  `krotri` builds (`krotriPlay`, `krotriGithub`, `krotriFdroid`) ship Krotri Drive (launcher label Drive,
+  Heather Light/Dark and Krotri launcher icons in `app/src/krotri/res/`, round icon override in
+  `app/src/krotri/AndroidManifest.xml`, Play listing art in `store/play/en-US/images/`, operator line
+  `"Krotri, built on Ky Technologies."`); `kyFdroid` ships KyDrive (launcher label KyDrive, Busnes
+  Light/Dark and Ky launcher icons in `app/src/main/res/`, `"Built on Ky Technologies."`). Strings that
+  name the product take `brand_name` as `%1$s` via `Context.branded`, and layouts never show formatted
+  strings directly (`SourceRulesTest`). The package ID (`org.kysecurity.drive`, shared by all four
+  variants), Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
 - Linking is by QR code (`kydrive://link?srv=<origin>&code=<code>`, optionally with `&pin=`)
-  on Ky (`github`/`fdroid`) builds, redeemed with `POST /api/devices/token`,
-  `grant=qr&code=&name=&platform=android`. On Krotri (`play`) builds, the unlinked screen adds
+  on Ky (`kyFdroid`) builds, redeemed with `POST /api/devices/token`,
+  `grant=qr&code=&name=&platform=android`. On Krotri (`krotriPlay`, `krotriGithub`, `krotriFdroid`) builds, the unlinked screen adds
   browser sign-in (**Sign in with Krotri Account** -> `https://drive.krotri.app/api/sso/kysignon/login`,
   no server address field, standalone without Krotri Auth), **Enter pairing code** (`core/ReviewPairing.kt`
   + `Api.exchangeReviewCode`, routing `KR-` 100+-bit Crockford review codes exclusively to compiled-in
@@ -205,7 +210,7 @@ change the server must make goes in a separate `kydrive-server` PR.
 
 - Merge gate `ci-unit` requires every application CI job in `.github/workflows/ci.yml` to succeed on pull requests and merge-queue candidates.
 - `ci-lock-recreation` runs `LockRecreationTest` on an Android emulator on non-draft pull requests, `main`, and merge-queue candidates, prebuilding test APKs while the cached API 36 system image boots, and proves stale setup gates the replacement activity after the original lifecycle coroutine is cancelled.
-- CI runs `./gradlew testPlayDebugUnitTest testGithubDebugUnitTest testFdroidDebugUnitTest lintPlayDebug lintGithubDebug lintFdroidDebug compilePlayDebugAndroidTestKotlin resolveAndroidTestDependencies checkExportedComponents{Play,Github,Fdroid}{Debug,Release}` in `ci-unit-tests` (warming the UTP/androidTest dependency cache for read-only emulator jobs) and `./gradlew :app:assembleRelease -x lintVitalPlayRelease -x lintVitalGithubRelease -x lintVitalFdroidRelease` in `ci-release-build` (full lint already runs in `ci-unit-tests`). `SourceRulesTest` checks the rules above that a reviewer would
+- CI runs `./gradlew testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug compileKrotriPlayDebugAndroidTestKotlin compileKyFdroidDebugAndroidTestKotlin resolveAndroidTestDependencies checkExportedComponents{KrotriPlay,KrotriGithub,KrotriFdroid,KyFdroid}{Debug,Release}` in `ci-unit-tests` (warming the UTP/androidTest dependency cache for read-only emulator jobs) and `./gradlew :app:assembleRelease -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease -x lintVitalKrotriFdroidRelease -x lintVitalKyFdroidRelease` in `ci-release-build` (full lint already runs in `ci-unit-tests`). `SourceRulesTest` checks the rules above that a reviewer would
   otherwise have to remember: no logging, every activity extends `SecureActivity` (zxing's
   scanner calls `secureWindow` instead), `core` has no Android imports, and the backup and
   TLS settings in the manifest and `res/xml`.

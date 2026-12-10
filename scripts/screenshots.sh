@@ -11,14 +11,16 @@ adb=$sdk/platform-tools/adb
 export ANDROID_AVD_HOME=${ANDROID_AVD_HOME:-$HOME/.android/avd}
 mkdir -p "$ANDROID_AVD_HOME"
 image="system-images;android-36;google_apis;x86_64"
-channel=${1:-Play}
-case $channel in
-  Play)          brand_profile=krotri; brand_file=app/brand-build-krotri.json ;;
-  Github|Fdroid) brand_profile=ky;     brand_file=app/brand-build.json ;;
-  *) echo "Channel must be Play, Github or Fdroid." >&2; exit 1 ;;
+variant=${1:-KrotriPlay}
+case $variant in
+  KrotriPlay)   brand_profile=krotri; brand_file=app/brand-build-krotri.json; apk_dir=krotriPlay;   apk_file=app-krotri-play-debug.apk ;;
+  KrotriGithub) brand_profile=krotri; brand_file=app/brand-build-krotri.json; apk_dir=krotriGithub; apk_file=app-krotri-github-debug.apk ;;
+  KrotriFdroid) brand_profile=krotri; brand_file=app/brand-build-krotri.json; apk_dir=krotriFdroid; apk_file=app-krotri-fdroid-debug.apk ;;
+  KyFdroid)     brand_profile=ky;     brand_file=app/brand-build.json;        apk_dir=kyFdroid;     apk_file=app-ky-fdroid-debug.apk ;;
+  *) echo "Variant must be KrotriPlay, KrotriGithub, KrotriFdroid, or KyFdroid." >&2; exit 1 ;;
 esac
-out="docs/screenshots/$brand_profile"
-# The app's on-screen name, from the same ky-ui brand-build file Gradle reads for this channel.
+out="docs/screenshots/$apk_dir"
+# The app's on-screen name, from the same ky-ui brand-build file Gradle reads for this brand.
 brand=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["products"]["kydrive"]["native"]["name"])' "$brand_file")
 mkdir -p "$out"
 
@@ -30,8 +32,8 @@ if [ -n "${KYDRIVE_SERVER_BIN:-}" ]; then
   scripts/screenshot-server.sh start "$server"
   ca=("-PscreenshotCa=$server/ca.pem")
 fi
-./gradlew -q ":app:assemble${channel}Debug" -PallowScreenshots=true "${ca[@]}"
-apk="app/build/outputs/apk/${channel,,}/debug/app-${channel,,}-debug.apk"
+./gradlew -q ":app:assemble${variant}Debug" -PallowScreenshots=true "${ca[@]}"
+apk="app/build/outputs/apk/${apk_dir}/debug/${apk_file}"
 key() { "$adb" -s "$serial" shell input keyevent "$1"; }
 
 # Taps the centre of the first node whose text or content-desc is exactly $1.
@@ -193,7 +195,7 @@ for form in phone tablet; do
 done
 
 # Generate an offline HTML gallery and Markdown summary for PR review.
-python3 -I - "$out" "$brand" "$channel" <<'PY'
+python3 -I - "$out" "$brand" "$variant" <<'PY'
 import html
 import sys
 from pathlib import Path

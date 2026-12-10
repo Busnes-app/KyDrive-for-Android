@@ -18,22 +18,31 @@ test instances never communicate with production push relays.
 
 ## Build and install
 
+Branding (`brand`: `krotri` / `ky`) and channel (`channel`: `play` / `github` / `fdroid`) produce four valid variants: `krotriPlay`, `krotriGithub`, `krotriFdroid`, and `kyFdroid` (`kyPlay` and `kyGithub` are disabled). All four share application ID `org.kysecurity.drive`.
+
 From the repository root:
 
 ```sh
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleKrotriPlayDebug
+adb install -r app/build/outputs/apk/krotriPlay/debug/app-krotri-play-debug.apk
 ```
 
-The application ID is `org.kysecurity.drive`. The launcher shows **Drive** under the icon; the app, Settings and About show **Krotri Drive**. Both come from ky-ui `brand-build.json` (`app/brand-build.json`).
+On Krotri builds (`krotriPlay`, `krotriGithub`, `krotriFdroid`), the launcher shows **Drive** under the icon and the app shows **Krotri Drive** (from `app/brand-build-krotri.json`); on `kyFdroid`, both show **KyDrive** (from `app/brand-build.json`).
 The debug APK uses your local debug signing key. A production release signing
 and distribution process has not been published; `assembleRelease` currently builds
-an unsigned APK to exercise R8 and resource shrinking.
+unsigned APKs for all four variants to exercise R8 and resource shrinking.
 
 ## Required checks
 
 ```sh
-./gradlew testDebugUnitTest lintDebug checkExportedComponentsDebug checkExportedComponentsRelease assembleRelease
+./gradlew \
+  testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest \
+  lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug \
+  checkExportedComponentsKrotriPlayDebug checkExportedComponentsKrotriGithubDebug \
+  checkExportedComponentsKrotriFdroidDebug checkExportedComponentsKyFdroidDebug \
+  checkExportedComponentsKrotriPlayRelease checkExportedComponentsKrotriGithubRelease \
+  checkExportedComponentsKrotriFdroidRelease checkExportedComponentsKyFdroidRelease \
+  assembleRelease
 git diff --exit-code -- gradle/verification-metadata.xml
 scripts/check-no-binaries.sh
 mdbook build docs
@@ -46,7 +55,7 @@ unless the server binary is supplied; it does not establish integration success.
 ### Real server
 
 ```sh
-KYDRIVE_SERVER_BIN=/absolute/path/to/kydrive-server ./gradlew testDebugUnitTest --tests '*RealServerTest'
+KYDRIVE_SERVER_BIN=/absolute/path/to/kydrive-server ./gradlew testKrotriPlayDebugUnitTest --tests '*RealServerTest'
 ```
 
 Use a binary matching the commit pinned in `.github/workflows/ci.yml` when reproducing
@@ -55,7 +64,7 @@ CI. That job fails if the integration report contains skipped or zero tests.
 ### Fuzzing
 
 ```sh
-JAZZER_FUZZ=1 ./gradlew testDebugUnitTest --tests 'org.kysecurity.drive.core.LinkUriFuzzTest'
+JAZZER_FUZZ=1 ./gradlew testKrotriPlayDebugUnitTest --tests 'org.kysecurity.drive.core.LinkUriFuzzTest'
 ```
 
 The fuzz run is bounded by `maxDuration` in the test. Ordinary unit runs replay the
@@ -65,7 +74,7 @@ that one clean fuzz run proves the parser has no bugs.
 ### Device tests
 
 ```sh
-./gradlew connectedDebugAndroidTest
+./gradlew connectedKrotriPlayDebugAndroidTest
 ```
 
 Use a disposable emulator. `LockRecreationTest` checks lock gating across Activity
