@@ -5,7 +5,8 @@ plugins {
 }
 
 // Product names, operator line, and default theme from ky-ui's generated brand-build files.
-// Play ships Krotri; F-Droid and GitHub ship Ky (owner decision, 2026-12-03).
+// Krotri ships on Play, GitHub, and our own F-Droid repo; Ky ships only in the main F-Droid repo
+// (owner decision, 2026-12-10).
 // Refresh from ky-ui:
 //   `node <ky-ui>/scripts/brand.mjs > app/brand-build.json`
 //   `KY_BRAND=krotri node <ky-ui>/scripts/brand.mjs > app/brand-build-krotri.json`
@@ -65,7 +66,7 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
     buildConfigField("String", "EULA_URL", if (krotri) "\"https://krotri.com/eula.html\"" else "\"\"")
     buildConfigField("String", "PRIVACY_URL", if (krotri) "\"https://krotri.com/privacy.html\"" else "\"\"")
     resValue("string", "brand_name", productName)
-    // Under the phone icon: launcherLabel (Drive on Play/Krotri, KyDrive on Ky).
+    // Under the phone icon: launcherLabel (Drive on Krotri, KyDrive on Ky).
     resValue("string", "app_name", launcherLabel)
     resValue("string", "operator_line", operatorLine)
 }
@@ -105,20 +106,26 @@ android {
     // F-Droid rejects the Google-encrypted dependency block in an APK; Play reads it from the bundle.
     dependenciesInfo { includeInApk = false }
 
-    flavorDimensions += "channel"
+    flavorDimensions += listOf("brand", "channel")
     productFlavors {
-        create("play") {
-            dimension = "channel"
+        create("krotri") {
+            dimension = "brand"
             isDefault = true
             applyBrand("krotri", krotriBrand)
         }
+        create("ky") {
+            dimension = "brand"
+            applyBrand("ky", kyBrand)
+        }
+        create("play") {
+            dimension = "channel"
+            isDefault = true
+        }
         create("github") {
             dimension = "channel"
-            applyBrand("ky", kyBrand)
         }
         create("fdroid") {
             dimension = "channel"
-            applyBrand("ky", kyBrand)
         }
     }
 
@@ -200,6 +207,15 @@ dependencies {
     constraints { libs.bundles.build.tool.floors.get().forEach { add("androidLintTool", it) } }
 }
 
+// Only krotriPlay, krotriGithub, krotriFdroid, and kyFdroid are valid; Ky ships only on F-Droid.
+androidComponents.beforeVariants { variantBuilder ->
+    val brand = variantBuilder.productFlavors.firstOrNull { it.first == "brand" }?.second
+    val channel = variantBuilder.productFlavors.firstOrNull { it.first == "channel" }?.second
+    if (brand == "ky" && channel != "fdroid") {
+        variantBuilder.enable = false
+    }
+}
+
 // Screenshot builds only (scripts/screenshots.sh passes -PscreenshotCa): a debuggable APK
 // that also trusts the throwaway CA of the script's HTTPS test server, through debug-overrides
 // in a generated copy of the network config. src/main and every other build are untouched.
@@ -220,23 +236,23 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 // RealServerTest runs only with a built kydrive-server; a different binary must not reuse results.
 tasks.withType<Test>().configureEach {
     inputs.property("kydriveServerBin", providers.environmentVariable("KYDRIVE_SERVER_BIN").orElse(""))
-    inputs.files("brand-build.json", "brand-build-krotri.json", "src/play/res/values/colors.xml", "src/play/res/values-night/colors.xml")
+    inputs.files("brand-build.json", "brand-build-krotri.json", "src/krotri/res/values/colors.xml", "src/krotri/res/values-night/colors.xml")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
-// Pre-resolves UTP and Play androidTest Maven artifacts so ci-unit-tests warms the shared Gradle
-// cache and parallel read-only emulator jobs (ci-tls-floor, ci-lock-recreation) do not hit Maven
-// Central simultaneously.
+// Pre-resolves UTP and krotriPlay androidTest Maven artifacts so ci-unit-tests warms the shared
+// Gradle cache and parallel read-only emulator jobs (ci-tls-floor, ci-lock-recreation) do not hit
+// Maven Central simultaneously.
 tasks.register("resolveAndroidTestDependencies") {
     group = "verification"
-    description = "Resolves UTP and playDebugAndroidTest external Maven artifacts into the Gradle cache."
+    description = "Resolves UTP and krotriPlayDebugAndroidTest external Maven artifacts into the Gradle cache."
     val files = project.objects.fileCollection()
     val matchedUtp = mutableListOf<String>()
     configurations.matching { cfg ->
         cfg.isCanBeResolved && (
             cfg.name.contains("unified-test-platform") ||
-                cfg.name == "playDebugAndroidTestCompileClasspath" ||
-                cfg.name == "playDebugAndroidTestRuntimeClasspath"
+                cfg.name == "krotriPlayDebugAndroidTestCompileClasspath" ||
+                cfg.name == "krotriPlayDebugAndroidTestRuntimeClasspath"
             )
     }.configureEach {
         if (name.contains("unified-test-platform")) {

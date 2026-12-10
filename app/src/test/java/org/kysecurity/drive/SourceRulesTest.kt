@@ -50,17 +50,23 @@ class SourceRulesTest {
 
     @Test
     fun productNameComesFromTheBrandConfig() {
-        // Gradle generates brand_name, app_name and operator_line per flavor from brand-build*.json.
-        val isPlay = BuildConfig.FLAVOR == "play"
-        val profileFile = if (isPlay) "brand-build-krotri.json" else "brand-build.json"
+        // Gradle generates brand_name, app_name and operator_line per brand from brand-build*.json.
+        assertEquals("org.kysecurity.drive", BuildConfig.APPLICATION_ID)
+        assertEquals(BuildConfig.FLAVOR_brand, BuildConfig.BRAND_PROFILE)
+        assertTrue(
+            "unexpected flavor combination: ${BuildConfig.FLAVOR}",
+            BuildConfig.FLAVOR in setOf("krotriPlay", "krotriGithub", "krotriFdroid", "kyFdroid"),
+        )
+        val isKrotri = BuildConfig.FLAVOR_brand == "krotri"
+        val profileFile = if (isKrotri) "brand-build-krotri.json" else "brand-build.json"
         val brandJson = JSONObject(File(profileFile).readText())
         val native = brandJson.getJSONObject("products").getJSONObject("kydrive").getJSONObject("native")
         val operatorLine = brandJson.getJSONObject("strings").getString("operatorLine")
 
-        assertEquals(if (isPlay) "krotri" else "ky", BuildConfig.BRAND_PROFILE)
+        assertEquals(if (isKrotri) "krotri" else "ky", BuildConfig.BRAND_PROFILE)
         assertEquals(native.getString("name"), BuildConfig.BRAND_NAME)
         assertEquals(operatorLine, BuildConfig.OPERATOR_LINE)
-        assertEquals(if (isPlay) "heather-pair" else "busnes-pair", BuildConfig.DEFAULT_THEME_PAIR)
+        assertEquals(if (isKrotri) "heather-pair" else "busnes-pair", BuildConfig.DEFAULT_THEME_PAIR)
 
         val kyProductNames = Regex("""\b(KyDrive|KyPost|KyAuth|KyIdentity|KyCalendar|KyNotes|KyMessages|KyVault|KyVerify)\b""")
         val krotri = Regex("""\bKrotri\b""", RegexOption.IGNORE_CASE)
@@ -71,18 +77,20 @@ class SourceRulesTest {
         for (value in displayValues) {
             assertTrue("leftover Zentri in '$value'", !zentri.containsMatchIn(value))
         }
-        if (isPlay) {
+        if (isKrotri) {
+            assertTrue(BuildConfig.FLAVOR_channel in setOf("play", "github", "fdroid"))
             assertEquals(listOf("Krotri Drive", "Drive"), listOf(BuildConfig.BRAND_NAME, launcherLabel))
             assertEquals("Krotri, built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             assertTrue("operatorLine must not claim a trade name", !BuildConfig.OPERATOR_LINE.contains("trade name", ignoreCase = true))
             for (value in displayValues) {
-                assertTrue("Play flavor must not show Ky product name in '$value'", !kyProductNames.containsMatchIn(value))
+                assertTrue("Krotri flavor (${BuildConfig.FLAVOR}) must not show Ky product name in '$value'", !kyProductNames.containsMatchIn(value))
             }
         } else {
+            assertEquals("fdroid", BuildConfig.FLAVOR_channel)
             assertEquals(listOf("KyDrive", "KyDrive"), listOf(BuildConfig.BRAND_NAME, launcherLabel))
             assertEquals("Built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             for (value in displayValues) {
-                assertTrue("non-Play flavor (${BuildConfig.FLAVOR}) must not show Krotri in '$value'", !krotri.containsMatchIn(value))
+                assertTrue("Ky flavor (${BuildConfig.FLAVOR}) must not show Krotri in '$value'", !krotri.containsMatchIn(value))
             }
         }
 
@@ -126,12 +134,12 @@ class SourceRulesTest {
 
     @Test
     fun brandPalettesMatchKyUiTokens() {
-        val playLight = File("src/play/res/values/colors.xml").readText()
-        val playDark = File("src/play/res/values-night/colors.xml").readText()
+        val krotriLight = File("src/krotri/res/values/colors.xml").readText()
+        val krotriDark = File("src/krotri/res/values-night/colors.xml").readText()
         val kyLight = File("src/main/res/values/colors.xml").readText()
         val kyDark = File("src/main/res/values-night/colors.xml").readText()
-        assertTrue("Play light uses Heather bg and accent", "#f3f4f7" in playLight && "#5b4482" in playLight)
-        assertTrue("Play dark uses Heather bg and accent", "#1e212b" in playDark && "#baa6e3" in playDark)
+        assertTrue("Krotri light uses Heather bg and accent", "#f3f4f7" in krotriLight && "#5b4482" in krotriLight)
+        assertTrue("Krotri dark uses Heather bg and accent", "#1e212b" in krotriDark && "#baa6e3" in krotriDark)
         assertTrue("Ky light uses Busnes bg and accent", "#f8f6f0" in kyLight && "#bf3f18" in kyLight)
         assertTrue("Ky dark uses Busnes bg and accent", "#182326" in kyDark && "#f5865f" in kyDark)
     }
@@ -158,8 +166,13 @@ class SourceRulesTest {
     @Test
     fun noTestCertificateCanShip() {
         // The floor's fixtures are throwaway keys a debuggable APK may trust through
-        // debug-overrides. src/main is what a release build packages, so they stay out of it.
-        val keys = File("src/main").walkTopDown().filter { it.extension in setOf("pem", "key", "crt", "p12", "jks") }.toList()
+        // debug-overrides. Production source sets stay free of test keys and certs.
+        val keys = listOf("src/main", "src/krotri", "src/ky", "src/play", "src/github", "src/fdroid")
+            .map(::File)
+            .filter { it.exists() }
+            .flatMap { dir ->
+                dir.walkTopDown().filter { it.extension in setOf("pem", "key", "crt", "p12", "jks") }.toList()
+            }
         assertEquals(emptyList<File>(), keys)
     }
 
