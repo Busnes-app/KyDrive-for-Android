@@ -93,10 +93,7 @@ class MainActivity : SecureActivity() {
         store = SessionStore(this)
         onBackPressedDispatcher.addCallback(this, back)
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
-        findViewById<TextView>(R.id.signin_account).apply {
-            text = getString(R.string.signin_account, BuildConfig.ACCOUNT_NAME)
-            setOnClickListener { openHostedAccountSignIn() }
-        }
+        findViewById<View>(R.id.signin_account).setOnClickListener { openHostedAccountSignIn() }
         findViewById<View>(R.id.enter_code).setOnClickListener { showEnterCodeDialog() }
         findViewById<View>(R.id.scan).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
         findViewById<View>(R.id.scan_secondary).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }

@@ -66,6 +66,7 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
     buildConfigField("String", "EULA_URL", if (krotri) "\"https://krotri.com/eula.html\"" else "\"\"")
     buildConfigField("String", "PRIVACY_URL", if (krotri) "\"https://krotri.com/privacy.html\"" else "\"\"")
     resValue("string", "brand_name", productName)
+    resValue("string", "signin_account", "Sign in with $accountName")
     // Under the phone icon: launcherLabel (Drive on Krotri, KyDrive on Ky).
     resValue("string", "app_name", launcherLabel)
     resValue("string", "operator_line", operatorLine)
