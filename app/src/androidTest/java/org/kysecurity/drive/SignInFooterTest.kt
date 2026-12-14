@@ -11,7 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The unlinked screen as drawn: legal links (Krotri only) above a one-line operator line, at the bottom. */
+/** The unlinked screen as drawn: legal links (EULA in Krotri only) above a one-line operator line, at the bottom. */
 @RunWith(AndroidJUnit4::class)
 class SignInFooterTest {
     private val krotri = BuildConfig.BRAND_PROFILE == "krotri"
@@ -31,8 +31,9 @@ class SignInFooterTest {
                 assertEquals(1, line.lineCount)
                 assertTrue("operator line is cut off", line.paint.measureText(BuildConfig.OPERATOR_LINE) <= line.width - line.totalPaddingLeft - line.totalPaddingRight)
                 assertEquals("footer is not at the bottom", screen.height, footer.bottom)
-                assertEquals(if (krotri) View.VISIBLE else View.GONE, links.visibility)
-                if (krotri) assertTrue("links sit above the operator line", links.bottom <= line.top)
+                assertEquals(View.VISIBLE, links.visibility)
+                assertEquals(if (krotri) View.VISIBLE else View.GONE, a.findViewById<View>(R.id.legal_eula).visibility)
+                assertTrue("links sit above the operator line", links.bottom <= line.top)
             }
         }
     }
@@ -56,7 +57,7 @@ class SignInFooterTest {
                     assertOnOneRow(line, "Ky\u00a0Technologies")
                     assertAboveNavigationBar(line)
                     assertEquals("footer is not at the bottom", screen.height, footer.bottom)
-                    if (krotri) assertTrue("links sit above the operator line", links.bottom <= line.top)
+                    assertTrue("links sit above the operator line", links.bottom <= line.top)
                 }
             }
         }

@@ -106,7 +106,7 @@ class SourceRulesTest {
     }
 
     @Test
-    fun legalLinksAndHostedConfigOnlyInKrotriBuilds() {
+    fun eulaAndHostedConfigOnlyInKrotriBuilds() {
         val urls = listOf(
             BuildConfig.HOSTED_SERVER,
             BuildConfig.REVIEW_PAIR_URL,
@@ -127,7 +127,7 @@ class SourceRulesTest {
             )
             assertEquals("Krotri Account", BuildConfig.ACCOUNT_NAME)
         } else {
-            assertEquals(listOf("", "", "", "", ""), urls)
+            assertEquals(listOf("", "", "", "", "https://busnes.app/privacy.html"), urls)
             assertEquals("KyIdentity", BuildConfig.ACCOUNT_NAME)
         }
     }
