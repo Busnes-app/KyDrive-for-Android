@@ -7,14 +7,14 @@ import android.view.View
 import android.widget.Toast
 import androidx.core.net.toUri
 
-/** Wires layout/legal_footer: EULA and Privacy Policy open in the browser; Ky builds hide them. */
+/** Wires layout/legal_footer: EULA and Privacy Policy open in the browser. Ky builds have no EULA. */
 fun bindLegalFooter(footer: View) {
-    val links = footer.findViewById<View>(R.id.legal_links)
+    val eula = footer.findViewById<View>(R.id.legal_eula)
     if (BuildConfig.EULA_URL.isEmpty()) {
-        links.visibility = View.GONE
-        return
+        eula.visibility = View.GONE
+    } else {
+        eula.setOnClickListener { openInBrowser(it.context, BuildConfig.EULA_URL) }
     }
-    footer.findViewById<View>(R.id.legal_eula).setOnClickListener { openInBrowser(it.context, BuildConfig.EULA_URL) }
     footer.findViewById<View>(R.id.legal_privacy).setOnClickListener { openInBrowser(it.context, BuildConfig.PRIVACY_URL) }
 }
 
