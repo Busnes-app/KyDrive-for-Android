@@ -16,7 +16,7 @@ Krotri Drive supports two reviewer access paths without requiring a production K
 
 ## Build & Signing Checklist
 
-- `krotriPlay` release bundle (`.aab`) built and signed via `.github/workflows/release.yml` (tag `v*`, `environment: release`).
-- `krotriGithub`, `krotriFdroid`, and `kyFdroid` APKs verified free of Google Play Services / Firebase and free of TLS test fixtures.
-- `checkExportedComponents` passes across all four variants.
+- `krotriPlay` release bundle (`.aab`) and `krotriGithub`/`krotriFdroid` APKs are built and signed via `.github/workflows/release.yml` (tag `v*`, `environment: release`). `kyFdroid` is built and signed by the main F-Droid repository and is not published by this workflow.
+- All three release artifacts (including the `krotriPlay` `.aab` bundle and both APKs) are verified free of Google Play Services / Firebase and scanned for test certificate/key fixtures (`.pem`, `.key`, `.crt`, `.p12`, `.jks`).
+- `checkExportedComponents` passes across all release variants.
 - Note for hosted E2EE Vault launch: full native vault sync and Wave 3 keyring handoff are tracked under `kydrive-server/docs/superpowers/specs/2026-12-11-native-vault-clients.md` (requires `KyIdentity-server` `0b` and `kydrive-server` `4a+` server routes first).

@@ -83,10 +83,11 @@
 - Signed release artifacts are built by `.github/workflows/release.yml` on `v*` tags in the
   `release` environment using env-backed `signingConfigs.release` (`KY_RELEASE_STORE_FILE`,
   `KY_RELEASE_STORE_PASSWORD`, `KY_RELEASE_KEY_ALIAS`, `KY_RELEASE_KEY_PASSWORD`), producing
-  the `krotriPlay` AAB and `krotriGithub`/`krotriFdroid`/`kyFdroid` APKs with SHA-256
-  checksums and provenance attestation. Unsigned PR builds omit `KY_RELEASE_STORE_FILE`.
-  Store listing, Data Safety, and reviewer qualification notes live in `docs/play-store/`
-  and `fastlane/metadata/android/en-US/`.
+  the signed Krotri artifacts (`krotriPlay` AAB, `krotriGithub` APK, and `krotriFdroid` APK
+  for our own F-Droid repo) with fixture scans across both the `.aab` and APKs, SHA-256
+  checksums, and provenance attestation (`kyFdroid` is built and signed by the main F-Droid
+  repository). Unsigned PR builds omit `KY_RELEASE_STORE_FILE`. Store listing, Data Safety,
+  and reviewer qualification notes live in `docs/play-store/` and `fastlane/metadata/android/en-US/`.
 - The wire layer is `org.kysecurity.drive.core`: no Android imports, so iOS can mirror it.
   It uses the platform's `HttpURLConnection` and `org.json`.
 - User documentation is the mdBook manual under `docs/`, in the Ky suite's documentation
