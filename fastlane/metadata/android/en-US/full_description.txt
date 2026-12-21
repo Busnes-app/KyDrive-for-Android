@@ -1,0 +1,7 @@
+Krotri Drive gives you fast, private access to your Krotri files and shared workspaces on Android.
+
+- Browse personal and shared workspaces, preview files, upload from Android's document picker or Share sheet, and save offline copies.
+- Hardware-backed per-device P-256 request signing and TLS certificate pinning with signed key rollover.
+- Optional app lock with 8-12 digit PIN and strong biometric unlock.
+- Built-in offline Try demo mode.
+- Zero advertisements, zero analytics SDKs, and zero third-party trackers.

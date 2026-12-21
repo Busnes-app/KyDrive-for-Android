@@ -1,0 +1,1 @@
+Private cloud files for Krotri workspaces with hardware-backed device signing.
