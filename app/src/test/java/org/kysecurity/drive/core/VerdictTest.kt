@@ -105,6 +105,23 @@ class VerdictTest {
     }
 
     @Test
+    fun onlyAnAccountAnswerShowsTheServerAcceptsThePhone() {
+        val cases = mapOf(
+            (200 to """{"user_id":"u1","user":"ana"}""") to true,
+            (200 to "<html>") to false,
+            (200 to "{}") to false,
+            (403 to "<html>") to false,
+            (404 to "") to false,
+            (503 to "") to false,
+        )
+        for ((answer, want) in cases) {
+            route(DEVICE, answer.first, answer.second)
+            assertEquals("$answer", want, api.accepted())
+            server.removeContext(DEVICE)
+        }
+    }
+
+    @Test
     fun noAnswerIsAnOutage() {
         for (e in listOf(SocketTimeoutException(), SSLHandshakeException("x"), IOException("offline"))) assertEquals(Verdict.OUTAGE, api.judge(e))
         assertEquals(Verdict.OTHER, api.judge(TransferError("damaged")))
@@ -116,7 +133,9 @@ class VerdictTest {
         var since: Long? = null
         var now = 1_000L
         val clock = OutageClock({ since }, { since = it }, { now })
+        assertFalse(clock.running)
         assertFalse(clock.failed())
+        assertTrue(clock.running)
         now += OutageClock.LIMIT_MS - 1
         assertFalse(clock.failed())
         now += 1

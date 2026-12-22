@@ -10,7 +10,9 @@ import org.kysecurity.drive.core.TlsPin
 import org.kysecurity.drive.lock.Lock
 import java.io.File
 import java.io.IOException
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -89,17 +91,25 @@ class SessionStore internal constructor(
         }.onSuccess { cached = it }.getOrNull()
     }
 
-    fun save(s: Session): Unit = synchronized(LOCK) {
+    /** Stores [s]. Only a new link, [linking], may replace a session key the Keystore can no longer use. */
+    fun save(s: Session, linking: Boolean = false): Unit = synchronized(LOCK) {
         val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
-        val cipher = Cipher.getInstance(TRANSFORM)
-        cipher.init(Cipher.ENCRYPT_MODE, keys.get() ?: keys.create())
+        val cipher = try {
+            sealing(keys.get() ?: keys.create())
+        } catch (e: InvalidKeyException) {
+            if (linking) sealing(keys.create()) else throw e
+        } catch (e: UnrecoverableKeyException) {
+            if (linking) sealing(keys.create()) else throw e
+        }
         val sealed = byteArrayOf(VERSION) + cipher.iv + cipher.doFinal(json.toString().toByteArray())
         val tmp = File(dir, "session.tmp")
         tmp.writeBytes(sealed)
         check(tmp.renameTo(file)) { "could not store the session" }
         cached = s
     }
+
+    private fun sealing(key: SecretKey): Cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key) }
 
     /**
      * The pin of the session holding [token]. A replace lands only while that session is still

@@ -41,8 +41,10 @@
   (`SessionStore.wipe`); `wipe: false` deletes only the session, its key and its signing key.
   Any other 401 (`device_wipe_pending` included) pauses access; each load tries again. Outages
   pause access after 24 hours (`OutageClock`) and never delete.
+  Only a success ends a pause or an outage: after a 403 or 404 the app asks the device route first.
 - Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token,
-  with a marker that resumes a wipe after a crash. A session that cannot be read is kept.
+  with a marker that resumes a wipe after a crash. A session that cannot be read is kept;
+  only a new link may replace its key.
 - Saving over a file the user chose truncates it only once content arrives (`saveTo`).
 - TLS only, against system CAs only. Never cleartext, never user-installed CAs, with no
   option to enable either (owner, 2026-11-15). Refuse redirects.

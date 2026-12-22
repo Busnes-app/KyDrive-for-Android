@@ -4,6 +4,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -11,6 +12,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.security.KeyStoreException
+import java.security.UnrecoverableKeyException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -22,9 +24,17 @@ class SessionStoreTest {
     private class FakeKeys : Keys {
         val held = mutableMapOf<String, SecretKey?>("signing-1" to null, "signing-2" to null, "pin-pepper" to null, "biometric" to null)
         var busy = false
+        var unusable = false
 
-        override fun get(): SecretKey? = if (busy) throw KeyStoreException("busy") else held["session"]
-        override fun create(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { held["session"] = it }
+        override fun get(): SecretKey? = when {
+            busy -> throw KeyStoreException("busy")
+            unusable -> throw UnrecoverableKeyException("unusable")
+            else -> held["session"]
+        }
+        override fun create(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also {
+            held["session"] = it
+            unusable = false
+        }
         override fun aliases() = held.keys.toList()
         override fun delete(alias: String) { held.remove(alias) }
     }
@@ -103,5 +113,25 @@ class SessionStoreTest {
         store.save(next)
         SessionStore.cached = null
         assertEquals(next, store.load())
+    }
+
+    @Test
+    fun onlyANewLinkReplacesAnUnusableKey() {
+        keys.unusable = true
+        assertNull(store.load())
+        assertThrows(UnrecoverableKeyException::class.java) { store.save(session) }
+        assertNothingDeleted()
+        val next = session.copy(token = "kyd_2")
+        store.save(next, linking = true)
+        SessionStore.cached = null
+        assertEquals(next, store.load())
+    }
+
+    @Test
+    fun aBusyKeystoreKeepsItsKeyEvenWhileLinking() {
+        keys.busy = true
+        assertThrows(KeyStoreException::class.java) { store.save(session.copy(token = "kyd_2"), linking = true) }
+        keys.busy = false
+        assertEquals(session, store.load())
     }
 }

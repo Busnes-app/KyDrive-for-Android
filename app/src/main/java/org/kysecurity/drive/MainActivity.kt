@@ -461,16 +461,17 @@ class MainActivity : SecureActivity() {
     private suspend fun failed(s: Session, e: Throwable) {
         val (failure, stored) = withContext(Dispatchers.IO) { failure(this@MainActivity, s, e) to store.load() }
         val clock = outageClock(this)
-        val outage = failure.verdict == Verdict.OUTAGE
-        val expired = outage && clock.failed()
-        if (!outage) clock.answered()
+        val expired = failure.verdict == Verdict.OUTAGE && clock.failed()
+        // A refused request says nothing about the phone, so ask before ending a pause or an outage.
+        val accepted = failure.verdict == Verdict.OTHER && (paused != null || clock.running) &&
+            withContext(Dispatchers.IO) { s.api(this@MainActivity).accepted() }
+        if (accepted) clock.answered()
         when {
             session?.token != s.token -> return
             // The link ended, here or in a job that met the answer first.
             stored?.token != s.token -> setSession(stored)
             failure.verdict == Verdict.PAUSED || expired -> paused = failure.verdict
-            // Refused this request, but accepted the phone.
-            failure.verdict == Verdict.OTHER && e is ApiError -> paused = null
+            accepted -> paused = null
         }
         render()
         snack(failure.text)
@@ -606,7 +607,7 @@ class MainActivity : SecureActivity() {
                         DeviceSigningKey.delete(key.alias)
                         return@runCatching null
                     }
-                    store.save(next)
+                    store.save(next, linking = true)
                     existing?.keyAlias?.takeIf { it.isNotEmpty() && it != key.alias }?.let(DeviceSigningKey::delete)
                     next
                 }.onFailure { made?.let { DeviceSigningKey.delete(it.alias) } }

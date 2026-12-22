@@ -60,6 +60,9 @@ class Api(
         return Account(json.str("user_id"), json.str("user"))
     }
 
+    /** Whether the server accepts this device right now. Only a well-formed account answer counts. */
+    internal fun accepted(): Boolean = runCatching { account() }.isSuccess
+
     /** What a read of another route than [asked] throws, or null when the server accepts this device. */
     internal fun probe(asked: String): Throwable? =
         runCatching { open("GET", if (asked == DEVICE) "/api/drive/workspaces" else DEVICE).answer { } }.exceptionOrNull()

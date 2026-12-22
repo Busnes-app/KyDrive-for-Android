@@ -46,6 +46,9 @@ fun Api.judge(e: Throwable): Verdict = when {
  * [since] and [store] keep the start of the outage across launches.
  */
 class OutageClock(private val since: () -> Long?, private val store: (Long?) -> Unit, private val now: () -> Long = System::currentTimeMillis) {
+    /** Whether an outage has started and no success has ended it. */
+    val running: Boolean get() = since() != null
+
     fun answered() {
         if (since() != null) store(null)
     }
