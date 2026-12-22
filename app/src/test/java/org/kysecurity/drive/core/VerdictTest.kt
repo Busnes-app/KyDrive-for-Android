@@ -14,6 +14,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import javax.net.ssl.SSLHandshakeException
+import kotlin.io.path.createTempDirectory
 
 /** Which answers may delete anything, against a local HTTP server. */
 class VerdictTest {
@@ -148,24 +149,47 @@ class VerdictTest {
         assertEquals(500L, since)
     }
 
-    /** What is at the chosen place after a save of [answer]: its text, or null once deleted. */
-    private fun saved(before: String, download: (java.io.OutputStream) -> Unit): String? {
-        var doc: ByteArrayOutputStream? = ByteArrayOutputStream().apply { write(before.toByteArray()) }
+    /** The chosen document, which held [before], after a save of [download]. No temporary file may stay. */
+    private fun saved(before: String, download: (java.io.OutputStream) -> Unit): String {
+        val dir = createTempDirectory().toFile()
+        var doc = ByteArrayOutputStream().apply { write(before.toByteArray()) }
         runCatching {
-            saveTo(before.length.toLong(), { ByteArrayOutputStream().also { doc = it } }, { doc = null }, download)
+            saveTo(dir, { ByteArrayOutputStream().also { doc = it } }) {
+                assertEquals("no named copy while downloading", 0, dir.list()?.size)
+                download(it)
+            }
         }
-        return doc?.toString()
+        assertEquals(0, dir.list()?.size)
+        dir.delete()
+        return doc.toString()
     }
 
     @Test
-    fun aRefusedDownloadLeavesTheChosenFileAlone() {
+    fun aFailedDownloadLeavesTheChosenDocumentAlone() {
         route("/api/drive/files/f/download", 401, REVOKED_WIPE)
-        val download = { out: java.io.OutputStream -> Drive(api).download(FileItem("f", "w", "", "a.txt", 1, 3, "", ""), out) }
-        assertEquals("mine", saved("mine", download))
-        assertNull("the picker's empty document goes", saved("", download))
-        assertNull("a half-written copy goes", saved("mine") { it.write(1); throw IOException("cut off") })
-        assertEquals("new", saved("mine") { it.write("new".toByteArray()) })
+        val refused = { out: java.io.OutputStream -> Drive(api).download(FileItem("f", "w", "", "a.txt", 1, 3, "", ""), out) }
+        val cutOff = { out: java.io.OutputStream -> out.write(1); throw IOException("cut off") }
+        val large = { out: java.io.OutputStream -> out.write(ByteArray(1 shl 20)); throw IOException("cut off") }
+        for (before in listOf("mine", "")) {
+            for (download in listOf(refused, cutOff, large)) assertEquals(before, saved(before, download))
+        }
+    }
+
+    @Test
+    fun aFinishedDownloadReplacesTheChosenDocument() {
+        assertEquals("new", saved("mine, and longer") { it.write("new".toByteArray()) })
         assertEquals("", saved("mine") { })
+        val big = "0123456789".repeat(100_000)
+        assertEquals(big, saved("mine") { it.write(big.toByteArray()) })
+    }
+
+    @Test
+    fun aFailedSaveIsReported() {
+        val dir = createTempDirectory().toFile()
+        assertThrows(IOException::class.java) { saveTo(dir, { ByteArrayOutputStream() }) { throw IOException("cut off") } }
+        assertThrows(IOException::class.java) { saveTo(dir, { throw IOException("not writable") }) { it.write(1) } }
+        assertEquals(0, dir.list()?.size)
+        dir.delete()
     }
 
     private companion object {

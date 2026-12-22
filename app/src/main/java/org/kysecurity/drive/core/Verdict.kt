@@ -1,7 +1,11 @@
 package org.kysecurity.drive.core
 
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
 
 /** What a failed request says about this phone's link. Only [UNLINKED] and [WIPE] delete anything. */
 enum class Verdict {
@@ -67,26 +71,27 @@ class OutageClock(private val since: () -> Long?, private val store: (Long?) -> 
 }
 
 /**
- * Runs [download] into the document the user chose. [open] truncates it, so it is called only
- * once content arrives: a refused download leaves a file that was already there as it was.
- * [delete] removes only a half-written copy or the empty document the picker made ([size] 0).
+ * Saves a [download] to the document the user chose. The download is finished and checked in a
+ * temporary file under [dir] first, and only then does [open] truncate the document: a download
+ * that fails at any point leaves it as it was. Nothing here deletes the document, because the
+ * app can't tell one the picker just made from one that was already there.
+ *
+ * The temporary file loses its name as soon as it is open, so a crash leaves no copy behind.
  */
-fun saveTo(size: Long?, open: () -> OutputStream, delete: () -> Unit, download: (OutputStream) -> Unit) {
-    var out: OutputStream? = null
-    val lazy = object : OutputStream() {
-        override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
-
-        override fun write(b: ByteArray, off: Int, len: Int) = (out ?: open().also { out = it }).write(b, off, len)
+fun saveTo(dir: File, open: () -> OutputStream, download: (OutputStream) -> Unit) {
+    val name = File.createTempFile("save", null, dir)
+    val temp = try {
+        RandomAccessFile(name, "rw")
+    } finally {
+        name.delete()
     }
-    try {
-        try {
-            download(lazy)
-            if (out == null) out = open() // an empty file
-        } finally {
-            out?.close()
+    temp.use {
+        FileOutputStream(it.fd).buffered().let { out ->
+            download(out)
+            out.flush()
         }
-    } catch (e: Exception) {
-        if (out != null || size == 0L) runCatching(delete)
-        throw e
+        it.seek(0)
+        val copy = FileInputStream(it.fd)
+        open().use { out -> copy.copyTo(out) }
     }
 }

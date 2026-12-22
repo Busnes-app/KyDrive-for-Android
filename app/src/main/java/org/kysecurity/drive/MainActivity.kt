@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.View
 import android.widget.LinearLayout
@@ -449,11 +448,9 @@ class MainActivity : SecureActivity() {
         val app = applicationContext
         val resolver = app.contentResolver
         Work.run(app, s, getString(R.string.saved, f.name)) {
-            val size = resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
             saveTo(
-                size,
+                app.cacheDir,
                 open = { resolver.openOutputStream(uri, "wt") ?: throw IOException("the chosen place cannot be written") },
-                delete = { DocumentsContract.deleteDocument(resolver, uri) },
             ) { Drive(s.api(app)).download(f, it) }
         }
     }

@@ -45,7 +45,9 @@
 - Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token,
   with a marker that resumes a wipe after a crash. A session that cannot be read is kept;
   only a new link may replace its key.
-- Saving over a file the user chose truncates it only once content arrives (`saveTo`).
+- A save downloads and checks the file in an unnamed temporary file first, and only then replaces
+  the document the user chose (`saveTo`). A failed download changes nothing there, and a save never
+  deletes a document: the app can't tell a new one from one that already existed.
 - TLS only, against system CAs only. Never cleartext, never user-installed CAs, with no
   option to enable either (owner, 2026-11-15). Refuse redirects.
   Explicit `-PscreenshotCa` debug builds can also trust the per-run screenshot server CA
