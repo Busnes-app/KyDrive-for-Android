@@ -38,7 +38,9 @@ import org.kysecurity.drive.core.ReviewExchangeResult
 import org.kysecurity.drive.core.ReviewFailure
 import org.kysecurity.drive.core.ReviewPairing
 import org.kysecurity.drive.core.TlsPin
+import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
+import org.kysecurity.drive.core.saveTo
 import org.kysecurity.drive.core.Workspace
 import org.kysecurity.drive.lock.Lock
 import java.io.IOException
@@ -47,7 +49,8 @@ class MainActivity : SecureActivity() {
     private lateinit var store: SessionStore
     private var session: Session? = null
     private var demoActive = false
-    private var signedOut = false
+    /** Why access is paused, or null. A paused phone keeps its link and tries again on every load. */
+    private var paused: Verdict? = null
     private var linking = false
 
     /**
@@ -97,6 +100,7 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.enter_code).setOnClickListener { showEnterCodeDialog() }
         findViewById<View>(R.id.scan).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
         findViewById<View>(R.id.scan_secondary).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
+        findViewById<View>(R.id.retry).setOnClickListener { load() }
         findViewById<View>(R.id.try_demo).setOnClickListener { startDemoMode() }
         findViewById<View>(R.id.up).setOnClickListener { up() }
         findViewById<View>(R.id.more).setOnClickListener { more() }
@@ -155,7 +159,6 @@ class MainActivity : SecureActivity() {
         val s = session
         val demo = demoActive
         if (s == null && !demo) return
-        if (signedOut) return
         val place = stack.lastOrNull()
         val forTab = tab
         loadJob?.cancel()
@@ -179,6 +182,8 @@ class MainActivity : SecureActivity() {
             setLoading(false)
             if (session != s || demoActive != demo || tab != forTab) return@launch
             result.onSuccess { (p, rows) ->
+                paused = null
+                outageClock(this@MainActivity).answered()
                 if (place == null) stack += if (forTab == R.id.nav_files) p else p.copy(title = getString(R.string.nav_shared))
                 adapter.rows = rows
                 render()
@@ -437,31 +442,38 @@ class MainActivity : SecureActivity() {
         saver.launch(f.name)
     }
 
-    /** Copies [f] to where the user chose; a failed copy is removed, not left half written. */
+    /** Copies [f] to where the user chose; see [saveTo] for what a failure leaves. */
     private fun save(f: FileItem, uri: Uri) {
         val s = session ?: return
         snack(getString(R.string.saving, f.name))
         val app = applicationContext
         val resolver = app.contentResolver
         Work.run(app, s, getString(R.string.saved, f.name)) {
-            try {
-                val out = resolver.openOutputStream(uri, "wt") ?: throw IOException("the chosen place cannot be written")
-                out.use { Drive(s.api(app)).download(f, it) }
-            } catch (e: Exception) {
-                kotlin.runCatching { DocumentsContract.deleteDocument(resolver, uri) }
-                throw e
-            }
+            val size = resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+            saveTo(
+                size,
+                open = { resolver.openOutputStream(uri, "wt") ?: throw IOException("the chosen place cannot be written") },
+                delete = { DocumentsContract.deleteDocument(resolver, uri) },
+            ) { Drive(s.api(app)).download(f, it) }
         }
     }
 
-    private fun failed(s: Session, e: Throwable) {
-        val text = failure(this, s, e)
+    private suspend fun failed(s: Session, e: Throwable) {
+        val (failure, stored) = withContext(Dispatchers.IO) { failure(this@MainActivity, s, e) to store.load() }
+        val clock = outageClock(this)
+        val outage = failure.verdict == Verdict.OUTAGE
+        val expired = outage && clock.failed()
+        if (!outage) clock.answered()
         when {
-            e is ApiError && e.revoked -> setSession(null)
-            e is ApiError && e.status == 401 -> signedOut = true
+            session?.token != s.token -> return
+            // The link ended, here or in a job that met the answer first.
+            stored?.token != s.token -> setSession(stored)
+            failure.verdict == Verdict.PAUSED || expired -> paused = failure.verdict
+            // Refused this request, but accepted the phone.
+            failure.verdict == Verdict.OTHER && e is ApiError -> paused = null
         }
         render()
-        snack(text)
+        snack(failure.text)
     }
 
     /**
@@ -471,7 +483,7 @@ class MainActivity : SecureActivity() {
     private fun setSession(next: Session?, demo: Boolean = false) {
         session = next
         demoActive = demo && next == null
-        signedOut = false
+        paused = null
         stacks.clear()
         loadJob?.cancel()
         adapter.rows = emptyList()
@@ -603,6 +615,7 @@ class MainActivity : SecureActivity() {
             result.onSuccess { next ->
                 if (next == null) return@onSuccess snack(getString(R.string.link_other_account))
                 setSession(next)
+                outageClock(this@MainActivity).answered()
                 snack(getString(R.string.link_done, next.user))
                 offerLock()
                 load()
@@ -633,12 +646,12 @@ class MainActivity : SecureActivity() {
     // ---- screen ----
 
     private fun setLoading(on: Boolean) {
-        findViewById<View>(R.id.loading).visibility = if (on && adapter.rows.isEmpty()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.loading).visibility = if (on && paused == null && adapter.rows.isEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun render() {
         val s = session
-        val linked = (s != null && !signedOut) || demoActive
+        val linked = (s != null && paused == null) || demoActive
         val krotri = BuildConfig.HOSTED_SERVER.isNotEmpty()
         val busy = linking || ReviewExchangeState.inFlight.value
         val p = stack.lastOrNull()
@@ -650,7 +663,8 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.enter_code).shown(!linked && krotri && !busy)
         findViewById<View>(R.id.scan).shown(!linked && !krotri && !busy)
         findViewById<View>(R.id.scan_secondary).shown(!linked && krotri && !busy)
-        findViewById<View>(R.id.try_demo).shown(!linked && krotri && !signedOut && !busy)
+        findViewById<View>(R.id.try_demo).shown(!linked && krotri && paused == null && !busy)
+        findViewById<View>(R.id.retry).shown(paused != null && !busy)
         findViewById<View>(R.id.linking).shown(!linked && busy)
         findViewById<View>(R.id.up).shown(linked && stack.size > 1)
         findViewById<View>(R.id.more).shown(linked && p != null)
@@ -672,12 +686,14 @@ class MainActivity : SecureActivity() {
             },
         )
         findViewById<TextView>(R.id.link_title).text = when {
-            signedOut -> getString(R.string.link_signed_out_title)
+            paused == Verdict.OUTAGE -> getString(R.string.link_paused_title)
+            paused != null -> getString(R.string.link_signed_out_title)
             krotri -> branded(R.string.signin_title)
             else -> getString(R.string.link_title)
         }
         findViewById<TextView>(R.id.link_body).text = when {
-            signedOut && s != null -> getString(R.string.link_signed_out_body, s.host)
+            paused == Verdict.OUTAGE && s != null -> getString(R.string.link_paused_body, s.host)
+            paused != null && s != null -> getString(R.string.link_signed_out_body, s.host)
             krotri -> getString(R.string.signin_body, BuildConfig.ACCOUNT_NAME)
             else -> branded(R.string.link_body)
         }

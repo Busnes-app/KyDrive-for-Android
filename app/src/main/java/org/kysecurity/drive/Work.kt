@@ -12,8 +12,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kysecurity.drive.core.ApiError
+import org.kysecurity.drive.core.OutageClock
 import org.kysecurity.drive.core.TransferError
+import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
+import org.kysecurity.drive.core.judge
 import javax.net.ssl.SSLException
 
 /**
@@ -29,7 +32,7 @@ object Work {
     fun run(context: Context, session: Session, done: String, block: () -> Unit) {
         val app = context.applicationContext
         scope.launch {
-            val text = runCatching(block).fold({ done }, { failure(app, session, it) })
+            val text = runCatching(block).fold({ done }, { failure(app, session, it).text })
             withContext(Dispatchers.Main) {
                 Toast.makeText(app, text, Toast.LENGTH_LONG).show()
                 changed?.invoke()
@@ -46,25 +49,44 @@ object Work {
 /** [id] with the product name (`brand_name`) as `%1$s`, then [args]. */
 fun Context.branded(@StringRes id: Int, vararg args: Any): String = getString(id, getString(R.string.brand_name), *args)
 
+/** What a failed request means for the link, and what to tell the user. */
+class Failure(val verdict: Verdict, val text: String)
+
 /**
- * What to tell the user about [e]. A revoked phone is wiped here, whichever screen or job met
- * the answer first.
+ * Judges [e] and deletes what a confirmed revocation calls for, whichever screen or job met the
+ * answer first. Nothing else a server answers deletes anything. Off the main thread only: a
+ * revocation is confirmed with a second request.
  */
-fun failure(context: Context, session: Session, e: Throwable): String = when {
-    e is ApiError && e.revoked -> {
-        SessionStore(context).wipe()
-        context.branded(R.string.revoked)
+fun failure(context: Context, session: Session, e: Throwable): Failure {
+    val verdict = runCatching { session.api(context).judge(e) }.getOrDefault(Verdict.OTHER)
+    if (verdict == Verdict.UNLINKED || verdict == Verdict.WIPE) {
+        // Keystore trouble here must not end the job: a wipe resumes from its marker.
+        runCatching { SessionStore(context).revoke(session.token, verdict == Verdict.WIPE) }
     }
-    e is ApiError && e.status == 401 -> context.getString(R.string.error_signed_out)
-    e is ApiError && e.status == 403 -> context.getString(R.string.error_denied)
-    e is ApiError && e.status == 404 -> context.getString(R.string.error_gone)
-    e is ApiError && e.status == 409 -> context.getString(R.string.error_conflict)
-    e is ApiError && e.status == 413 -> context.getString(R.string.error_quota)
-    e is ApiError -> context.branded(R.string.error_server, e.status)
-    e.isPinMismatch() -> context.getString(R.string.error_pin, session.host)
-    e is SSLException -> context.getString(R.string.error_certificate, session.host)
-    e is TransferError -> context.getString(R.string.error_transfer)
-    else -> context.getString(R.string.error_unreachable, session.host)
+    val text = when {
+        verdict == Verdict.WIPE -> context.branded(R.string.revoked)
+        verdict == Verdict.UNLINKED -> context.getString(R.string.unlinked_by_server, session.host)
+        verdict == Verdict.PAUSED -> context.getString(R.string.error_signed_out, session.host)
+        e is ApiError && e.status == 403 -> context.getString(R.string.error_denied)
+        e is ApiError && e.status == 404 -> context.getString(R.string.error_gone)
+        e is ApiError && e.status == 409 -> context.getString(R.string.error_conflict)
+        e is ApiError && e.status == 413 -> context.getString(R.string.error_quota)
+        e is ApiError -> context.branded(R.string.error_server, e.status)
+        e.isPinMismatch() -> context.getString(R.string.error_pin, session.host)
+        e is SSLException -> context.getString(R.string.error_certificate, session.host)
+        e is TransferError -> context.getString(R.string.error_transfer)
+        else -> context.getString(R.string.error_unreachable, session.host)
+    }
+    return Failure(verdict, text)
+}
+
+/** The outage clock, kept across launches. Its start time is not a secret. */
+fun outageClock(context: Context): OutageClock {
+    val prefs = context.getSharedPreferences("outage", Context.MODE_PRIVATE)
+    return OutageClock(
+        since = { prefs.getLong("since", 0).takeIf { it > 0 } },
+        store = { prefs.edit().putLong("since", it ?: 0).apply() },
+    )
 }
 
 /**

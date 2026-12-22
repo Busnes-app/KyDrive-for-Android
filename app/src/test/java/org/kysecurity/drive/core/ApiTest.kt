@@ -67,11 +67,12 @@ class ApiTest {
     }
 
     @Test
-    fun revokedIsRecognisedWhateverTheWipeFlag() {
+    fun aRevocationNamesItsWipeFlagAndRoute() {
         route("/api/drive/device", 401, """{"error":"device_revoked","wipe":false}""")
         val e = assertThrows(ApiError::class.java) { Api(origin, "kyd_t").account() }
         assertTrue(e.revoked)
-        assertFalse(e.wipe)
+        assertEquals(false, e.wipe)
+        assertEquals("/api/drive/device", e.path)
     }
 
     @Test

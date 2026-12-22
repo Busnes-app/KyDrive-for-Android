@@ -2,6 +2,12 @@
 
 ## 0.1.2 — pending
 
+- An unexpected server answer no longer deletes anything on the phone. A revocation is confirmed
+  with a second request first. With an erase it removes everything as before; without one it
+  removes only the link and its keys. Any other refusal, or 24 hours without an answer, pauses
+  access and offers **Try again**. A session the phone cannot read for a moment is kept.
+- Saving over an existing file no longer empties or deletes it when the server refuses the download.
+
 - Krotri (Play) builds show "Krotri, built on Ky Technologies." as the operator line in the
   sign-in footer and About (was "Krotri is operated by busnes.app LLC. Built on Ky Technologies.").
   Krotri is a registered d/b/a; ky-ui 0.19.1. F-Droid and GitHub builds are unchanged.

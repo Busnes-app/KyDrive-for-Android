@@ -100,7 +100,7 @@ class Drive(private val api: Api) {
     fun download(f: FileItem, out: java.io.OutputStream) {
         val conn = api.open("GET", "/api/drive/files/${seg(f.id)}/download")
         try {
-            if (conn.responseCode != 200) throw Api.error(conn.responseCode, conn.errorStream)
+            if (conn.responseCode != 200) throw Api.error(conn)
             val sha = MessageDigest.getInstance("SHA-256")
             var n = 0L
             conn.inputStream.use { input ->
@@ -130,7 +130,7 @@ class Drive(private val api: Api) {
             when (conn.responseCode) {
                 206 -> {}
                 200 -> throw TransferError("the file changed on the server")
-                else -> throw Api.error(conn.responseCode, conn.errorStream)
+                else -> throw Api.error(conn)
             }
             return conn.inputStream.use { it.readExactly(length) }
         } finally {

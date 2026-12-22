@@ -28,18 +28,44 @@ data class Session(val origin: String, val token: String, val userId: String, va
     fun api(context: Context) = driveApi(origin, token, keyAlias.takeIf { it.isNotEmpty() }?.let { DeviceSigningKey.load(it) }, SessionStore(context).pins(token))
 }
 
+/** The app's Keystore entries, as [SessionStore] needs them. */
+internal interface Keys {
+    /** The session key, or null when there is none. Throws while the Keystore cannot answer. */
+    fun get(): SecretKey?
+    fun create(): SecretKey
+    fun aliases(): List<String>
+    fun delete(alias: String)
+}
+
 /**
  * Holds the [Session] encrypted under a non-exportable Keystore AES-GCM key, in
  * noBackupFilesDir. The key has no user-authentication requirement: background work needs the
  * token while the app is locked, and the app lock gates the UI instead.
  *
- * [wipe] deletes the key first, which makes the token and anything else under it unreadable at
- * once, then the files. A marker written before anything else makes an interrupted wipe resume
- * on the next [load].
+ * Two things delete it: [wipe], for the user's own unlink and the wrong-PIN erase, and [revoke],
+ * for a revocation the server confirmed. A session that cannot be read stays where it is.
  */
-class SessionStore(context: Context) {
-    private val app = context.applicationContext
-    private val dir = app.noBackupFilesDir
+class SessionStore internal constructor(
+    private val dir: File,
+    private val caches: List<File>,
+    private val keys: Keys,
+    /** Ends every file handed to another app. */
+    private val closeFiles: () -> Unit,
+    /** Forgets the app lock and in-memory state. */
+    private val forgetApp: () -> Unit,
+) {
+    constructor(context: Context) : this(
+        context.noBackupFilesDir,
+        listOf(context.cacheDir, context.filesDir),
+        AndroidKeys,
+        OpenProvider::forget,
+        {
+            DemoMode.exit()
+            ReviewExchangeState.reset()
+            Lock.forget(context.applicationContext)
+        },
+    )
+
     private val file = File(dir, "session")
     private val marker = File(dir, "wiping")
 
@@ -49,10 +75,10 @@ class SessionStore(context: Context) {
         if (marker.exists()) wipe()
         if (!file.exists()) return null
         cached?.let { return it }
-        // An unreadable session (key lost, file damaged) cannot be used; the phone holds no
-        // unsaved work, so it is wiped and the user links again.
+        // An unreadable session is kept: the Keystore may only be busy, and the next load tries
+        // again. If it is really lost, linking again replaces it.
         return runCatching {
-            val key = keyStore().getKey(ALIAS, null) as SecretKey
+            val key = checkNotNull(keys.get())
             val bytes = file.readBytes()
             check(bytes[0] == VERSION)
             val cipher = Cipher.getInstance(TRANSFORM)
@@ -60,14 +86,14 @@ class SessionStore(context: Context) {
             val json = JSONObject(cipher.doFinal(bytes, 1 + IV, bytes.size - 1 - IV).toString(Charsets.UTF_8))
             val pin = json.optString("pin").takeIf { it.isNotEmpty() }?.let { TlsPin(it, json.optString("identity_key").ifEmpty { null }, json.optLong("pin_issued_at")) }
             Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin)
-        }.onSuccess { cached = it }.getOrElse { wipe(); null }
+        }.onSuccess { cached = it }.getOrNull()
     }
 
     fun save(s: Session): Unit = synchronized(LOCK) {
         val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
         val cipher = Cipher.getInstance(TRANSFORM)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
+        cipher.init(Cipher.ENCRYPT_MODE, keys.get() ?: keys.create())
         val sealed = byteArrayOf(VERSION) + cipher.iv + cipher.doFinal(json.toString().toByteArray())
         val tmp = File(dir, "session.tmp")
         tmp.writeBytes(sealed)
@@ -90,53 +116,73 @@ class SessionStore(context: Context) {
         }
     }
 
-    /** Crypto-shreds everything this app holds. Idempotent; safe to call when unlinked. */
+    /**
+     * Ends the link after a confirmed revocation, but only while [token]'s session is still the
+     * stored one: a late answer about an old link never touches its replacement. Without [wipe]
+     * only the session, its key and its signing key go; every other key and file stays.
+     */
+    fun revoke(token: String, wipe: Boolean): Unit = synchronized(LOCK) {
+        val s = read()?.takeIf { it.token == token } ?: return
+        if (wipe) return wipe()
+        cached = null
+        closeFiles()
+        check(file.delete()) { "could not delete the session" }
+        keys.delete(ALIAS)
+        if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
+    }
+
+    /**
+     * Crypto-shreds everything this app holds: the keys first, which makes the token and anything
+     * else under them unreadable at once, then the files. A marker written before anything else
+     * makes an interrupted wipe resume on the next [load]. Idempotent; safe when unlinked.
+     */
     fun wipe(): Unit = synchronized(LOCK) {
         cached = null
-        DemoMode.exit()
-        ReviewExchangeState.reset()
         marker.createNewFile()
-        OpenProvider.forget()
-        Lock.forget(app)
-        val ks = keyStore()
-        for (alias in ks.aliases().toList()) ks.deleteEntry(alias)
-        app.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-        app.filesDir.listFiles()?.forEach { it.deleteRecursively() }
+        closeFiles()
+        forgetApp()
+        keys.aliases().forEach(keys::delete)
+        caches.forEach { cache -> cache.listFiles()?.forEach { it.deleteRecursively() } }
         dir.listFiles()?.filter { it != marker }?.forEach { it.deleteRecursively() }
         marker.delete()
     }
 
+    internal companion object {
+        /** Taken by load, save, wipe, revoke and pin replacement, process-wide. */
+        private val LOCK = Any()
+
+        /** The session last read or written, so a request reads its pin without a Keystore decrypt. */
+        @Volatile internal var cached: Session? = null
+
+        internal const val ALIAS = "session"
+        private const val TRANSFORM = "AES/GCM/NoPadding"
+        private const val VERSION: Byte = 1
+        private const val IV = 12
+    }
+}
+
+private object AndroidKeys : Keys {
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    private fun key(): SecretKey {
-        (keyStore().getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        return try {
-            generate(strongBox = true)
-        } catch (_: StrongBoxUnavailableException) {
-            generate(strongBox = false)
-        }
+    override fun get() = keyStore().getKey(SessionStore.ALIAS, null) as SecretKey?
+
+    override fun aliases(): List<String> = keyStore().aliases().toList()
+
+    override fun delete(alias: String) = keyStore().deleteEntry(alias)
+
+    override fun create(): SecretKey = try {
+        generate(strongBox = true)
+    } catch (_: StrongBoxUnavailableException) {
+        generate(strongBox = false)
     }
 
     private fun generate(strongBox: Boolean): SecretKey {
-        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        val spec = KeyGenParameterSpec.Builder(SessionStore.ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
             .setIsStrongBoxBacked(strongBox)
             .build()
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
-    }
-
-    private companion object {
-        /** Taken by load, save, wipe and pin replacement, process-wide. */
-        val LOCK = Any()
-
-        /** The session last read or written, so a request reads its pin without a Keystore decrypt. */
-        @Volatile var cached: Session? = null
-
-        const val ALIAS = "session"
-        const val TRANSFORM = "AES/GCM/NoPadding"
-        const val VERSION: Byte = 1
-        const val IV = 12
     }
 }

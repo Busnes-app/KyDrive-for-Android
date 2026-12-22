@@ -1,0 +1,107 @@
+package org.kysecurity.drive
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.security.KeyStoreException
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+
+/** What each way of ending a link deletes, on real files and stand-in Keystore entries. */
+class SessionStoreTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private class FakeKeys : Keys {
+        val held = mutableMapOf<String, SecretKey?>("signing-1" to null, "signing-2" to null, "pin-pepper" to null, "biometric" to null)
+        var busy = false
+
+        override fun get(): SecretKey? = if (busy) throw KeyStoreException("busy") else held["session"]
+        override fun create(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { held["session"] = it }
+        override fun aliases() = held.keys.toList()
+        override fun delete(alias: String) { held.remove(alias) }
+    }
+
+    private val keys = FakeKeys()
+    private val session = Session("https://drive.example", "kyd_1", "u1", "ana", "Pixel", "signing-1")
+    private lateinit var store: SessionStore
+    private lateinit var kept: List<File>
+    private lateinit var sealed: File
+    private var closed = 0
+    private var forgotten = 0
+
+    @Before
+    fun link() {
+        val (dir, cache, files) = listOf("no_backup", "cache", "files").map { tmp.newFolder(it) }
+        kept = listOf(File(dir, "other"), File(cache, "opened"), File(files, "offline")).onEach { it.writeText("x") }
+        sealed = File(dir, "session")
+        store = SessionStore(dir, listOf(cache, files), keys, { closed++ }, { forgotten++ })
+        store.save(session)
+        SessionStore.cached = null // as in a new process
+    }
+
+    @After
+    fun reset() {
+        SessionStore.cached = null
+    }
+
+    private fun assertNothingDeleted() {
+        assertEquals(setOf("session", "signing-1", "signing-2", "pin-pepper", "biometric"), keys.held.keys)
+        assertTrue(sealed.exists() && kept.all { it.exists() })
+        assertEquals(0, forgotten)
+    }
+
+    @Test
+    fun revokedWithoutAWipeEndsOnlyTheLink() {
+        store.revoke("kyd_1", wipe = false)
+        assertNull(store.load())
+        assertEquals(setOf("signing-2", "pin-pepper", "biometric"), keys.held.keys)
+        assertFalse(sealed.exists())
+        assertTrue(kept.all { it.exists() })
+        assertEquals("open files are closed, the app lock stays", 1 to 0, closed to forgotten)
+    }
+
+    @Test
+    fun revokedWithAWipeErasesEverything() {
+        store.revoke("kyd_1", wipe = true)
+        assertNull(store.load())
+        assertEquals(emptySet<String>(), keys.held.keys)
+        assertFalse(sealed.exists() || kept.any { it.exists() })
+        assertEquals(1 to 1, closed to forgotten)
+    }
+
+    @Test
+    fun aRevocationOfAnOlderLinkTouchesNothing() {
+        store.revoke("kyd_0", wipe = true)
+        assertEquals(session, store.load())
+        assertNothingDeleted()
+    }
+
+    @Test
+    fun aBusyKeystoreDeletesNothing() {
+        keys.busy = true
+        assertNull(store.load())
+        store.revoke("kyd_1", wipe = true)
+        assertNothingDeleted()
+        keys.busy = false
+        assertEquals(session, store.load())
+    }
+
+    @Test
+    fun aDamagedSessionIsKeptUntilTheNextLinkReplacesIt() {
+        sealed.writeText("damaged")
+        assertNull(store.load())
+        assertNothingDeleted()
+        val next = session.copy(token = "kyd_2")
+        store.save(next)
+        SessionStore.cached = null
+        assertEquals(next, store.load())
+    }
+}

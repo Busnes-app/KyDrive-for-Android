@@ -55,8 +55,8 @@ class OpenProvider : ContentProvider() {
             try {
                 drive.range(o.file, off, len)
             } catch (e: ApiError) {
-                // Revoked while another app reads: wipe now, as any other request would.
-                if (e.revoked) SessionStore(app).wipe()
+                // Revoked while another app reads: act on it now, as any other request would.
+                if (e.revoked) failure(app, o.session, e)
                 throw e
             }
         }

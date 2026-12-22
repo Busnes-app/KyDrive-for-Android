@@ -99,9 +99,12 @@ There is no sign-in-on-the-phone path. Linking needs the web app open on a secon
   These are not secrets.
 - **Identity check.** After linking, `GET /api/drive/device` must return the same
   `user_id`. Re-linking to a different account is refused, as the desktop does.
-- **Plain 401** (token idle for 90 days, or password changed): show "Signed out, link
-  again". Keep the encrypted cache until the user relinks or unlinks.
-- **`device_revoked`**: wipe, whatever the value of `wipe` (section 3).
+- **Plain 401** (an expired token, or a server fault): show "Signed out", keep the link and
+  the encrypted cache, and try again on each load, until the user relinks or unlinks.
+- **`device_revoked`** (owner, 2026-12-22): ask a second route first. Confirmed with
+  `wipe: true`, wipe (section 3). Confirmed with `wipe: false`, end the link and keep every
+  other key and file. Unconfirmed, treat it as a plain 401.
+- **Outages** delete nothing. After 24 hours without an answer, access pauses.
 
 ## 2. Threat model
 
@@ -114,7 +117,7 @@ There is no sign-in-on-the-phone path. Linking needs the web app open on a secon
 | Threat | Defence |
 |---|---|
 | Network attacker | TLS only. Cleartext is off and only system CAs are trusted; there is no user-CA option (owner decision). `core/Tls.kt` and `DeviceTls.kt` enforce RSA ≥ 2048, EC ≥ 256 and SHA-2 verified signatures inside the handshake over the platform-validated chain. The final trust anchor's key is measured; its unused self-signature is exempt. Redirects are refused. On top of that the session pins the server's leaf (section 2.1). |
-| Lost or stolen phone, unlocked | App lock (PIN or strong biometric) after a 30 s grace period, using KyPost's `LockedActivity` and `LockoutPolicy`. The user revokes the phone from the web, and the next request wipes it. |
+| Lost or stolen phone, unlocked | App lock (PIN or strong biometric) after a 30 s grace period, using KyPost's `LockedActivity` and `LockoutPolicy`. The user revokes the phone from the web, and its next request, once confirmed by a second one, wipes it unless the revoke said not to. |
 | Lost phone, attacker reads storage (rooted, forensics) | The token and the cache are encrypted under Keystore keys that never leave the device. Unlinking deletes the keys first (crypto-shred), then the files. |
 | Another app on the phone | Exported components are limited to the launcher activity, the share target, the camera-backup settings entry, and the DocumentsProvider (`MANAGE_DOCUMENTS`, so only the system picker binds). A build gate checks the merged manifest against that allowlist, as KyPost's does. |
 | Files handed to another app | Out of our control once the user opens a file in another app. The app grants per-URI read access through the DocumentsProvider and never writes plaintext to shared storage. |
@@ -178,7 +181,7 @@ Three kinds of data live on the device:
 - **Downloads** are checked against the server's `digest` (SHA-256) before they enter the
   cache.
 
-**Wipe** happens on Unlink, on `device_revoked`, and after too many failed app-lock
+**Wipe** happens on Unlink, on a confirmed `device_revoked` with `wipe: true`, and after too many failed app-lock
 attempts (KyPost's policy; on by default after 30 attempts):
 
 1. Delete both Keystore keys. This makes everything unreadable at once.
@@ -190,9 +193,8 @@ If the app dies partway, the wipe resumes on next start. A wipe marker is writte
 which makes the wipe idempotent.
 
 **The phone never holds unsaved user work.** Pending uploads (share-in, camera backup)
-read from the sending app or from MediaStore, so wiping loses no originals. That is why a
-revoke always wipes, even with `wipe=false`. The flag exists for the desktop, where local
-files are the user's own.
+read from the sending app or from MediaStore, so wiping loses no originals. A
+revoke with `wipe=false` still keeps offline files (owner, 2026-12-22).
 
 ## 4. API surface
 

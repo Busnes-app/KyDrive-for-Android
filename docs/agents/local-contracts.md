@@ -34,9 +34,16 @@
   KyDrive-server `internal/api/devicesig.go`; `app/src/test/resources/device-signing-v1.json`
   is a byte-for-byte copy of the server's golden vector. Headers a request sends go through
   `Api.open(headers, body)` so they are signed; never set one on the connection afterwards.
-- `device_revoked` and Unlink always wipe: delete the Keystore keys first, then the cache,
-  jobs and token. A wipe marker makes the wipe resume after a crash. The phone holds no
-  unsaved user work.
+- No server answer deletes keys, files or the link except a confirmed revocation (owner,
+  2026-12-22). `Api.judge` (`core/Verdict.kt`) decides: `device_revoked` with a boolean `wipe`
+  counts only when a second route (`GET /api/drive/device`, or `GET /api/drive/workspaces` when
+  the device route answered first) says the same. `wipe: true` erases everything
+  (`SessionStore.wipe`); `wipe: false` deletes only the session, its key and its signing key.
+  Any other 401 (`device_wipe_pending` included) pauses access; each load tries again. Outages
+  pause access after 24 hours (`OutageClock`) and never delete.
+- Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token,
+  with a marker that resumes a wipe after a crash. A session that cannot be read is kept.
+- Saving over a file the user chose truncates it only once content arrives (`saveTo`).
 - TLS only, against system CAs only. Never cleartext, never user-installed CAs, with no
   option to enable either (owner, 2026-11-15). Refuse redirects.
   Explicit `-PscreenshotCa` debug builds can also trust the per-run screenshot server CA

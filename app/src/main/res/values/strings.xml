@@ -39,7 +39,7 @@
     <string name="saving">Saving %1$s…</string>
     <string name="saved">Saved %1$s.</string>
     <string name="no_app">No app on this phone opens this kind of file.</string>
-    <string name="error_signed_out">This phone was signed out. Link it again.</string>
+    <string name="error_signed_out">%1$s did not accept this phone, so access is paused. Nothing on it was deleted.</string>
     <string name="error_denied">You don\'t have permission to do that here.</string>
     <string name="error_gone">That is no longer there. Refresh and try again.</string>
     <string name="error_conflict">That changed on the server, or the name is taken. Refresh and try again.</string>
@@ -50,7 +50,10 @@
     <string name="link_title">Link this phone</string>
     <string name="link_body">On a computer, open %1$s and go to Settings, Phones &amp; apps, Link a phone. Then scan the code it shows.</string>
     <string name="link_signed_out_title">Signed out</string>
-    <string name="link_signed_out_body">%1$s signed this phone out. Show a new code on a computer and scan it to link again.</string>
+    <string name="link_signed_out_body">%1$s did not accept this phone. Nothing on it was deleted, and the app tries again each time you open it. If this stays, show a new code on a computer and scan it to link again.</string>
+    <string name="link_paused_title">Access is paused</string>
+    <string name="link_paused_body">%1$s has not answered for a day. Nothing on this phone was deleted, and the app tries again each time you open it.</string>
+    <string name="link_retry">Try again</string>
     <string name="link_scan">Scan the code</string>
     <string name="signin_title">Sign in to %1$s</string>
     <string name="signin_body">Sign in with your %1$s, enter a pairing code, or try the offline demo.</string>
@@ -89,6 +92,7 @@
     <string name="error_certificate">This phone does not trust %1$s\'s certificate.</string>
     <string name="error_pin">%1$s presented a certificate this phone was not linked to, and could not prove it is the same server. Show a new code on a computer and scan it to link again.</string>
     <string name="revoked">This phone was unlinked from %1$s, and everything it held has been erased.</string>
+    <string name="unlinked_by_server">%1$s unlinked this phone. Link it again to use it.</string>
 
     <string name="settings_account">Account</string>
     <string name="account_server">Server</string>

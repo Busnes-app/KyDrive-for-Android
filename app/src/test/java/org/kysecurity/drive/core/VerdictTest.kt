@@ -1,0 +1,159 @@
+package org.kysecurity.drive.core
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
+import javax.net.ssl.SSLHandshakeException
+
+/** Which answers may delete anything, against a local HTTP server. */
+class VerdictTest {
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply { start() }
+    private val api = Api("http://127.0.0.1:${server.address.port}", "kyd_t")
+    private val seen = mutableListOf<String>()
+
+    @After
+    fun stop() = server.stop(0)
+
+    private fun route(path: String, status: Int, body: String) {
+        server.createContext(path) { ex: HttpExchange ->
+            seen += ex.requestURI.path
+            val bytes = body.toByteArray()
+            ex.sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+    }
+
+    /** The verdict on a listing that met [status] and [body], with [second] on the device route. */
+    private fun verdict(status: Int, body: String, second: Pair<Int, String> = 401 to REVOKED_WIPE): Verdict {
+        route(SHARED, status, body)
+        route(DEVICE, second.first, second.second)
+        return api.judge(assertThrows(IOException::class.java) { Drive(api).sharedWithMe() })
+    }
+
+    @Test
+    fun twoRoutesConfirmAWipe() {
+        assertEquals(Verdict.WIPE, verdict(401, REVOKED_WIPE))
+        assertEquals(listOf(SHARED, DEVICE), seen)
+    }
+
+    @Test
+    fun twoRoutesConfirmAnUnlinkWithoutAWipe() = assertEquals(Verdict.UNLINKED, verdict(401, REVOKED_KEEP, 401 to REVOKED_KEEP))
+
+    @Test
+    fun theDeviceRouteIsConfirmedByAnotherOne() {
+        route(DEVICE, 401, REVOKED_WIPE)
+        route(WORKSPACES, 503, """{"code":"unavailable"}""")
+        assertEquals(Verdict.PAUSED, api.judge(assertThrows(ApiError::class.java) { api.account() }))
+        assertEquals(listOf(DEVICE, WORKSPACES), seen)
+    }
+
+    @Test
+    fun anUnconfirmedRevocationOnlyPauses() {
+        val seconds = listOf(
+            503 to """{"error":"x","code":"unavailable"}""",
+            401 to """{"error":"Invalid device credential"}""",
+            401 to """{"error":"device_wipe_pending"}""",
+            403 to """{"error":"Document access denied"}""",
+            302 to "",
+            401 to "<html>",
+            401 to REVOKED_KEEP, // the two disagree about the wipe
+        )
+        for (second in seconds) {
+            assertEquals("$second", Verdict.PAUSED, verdict(401, REVOKED_WIPE, second))
+            server.removeContext(SHARED)
+            server.removeContext(DEVICE)
+        }
+    }
+
+    @Test
+    fun aServerThatStillAcceptsThePhoneOverrulesARevocation() =
+        assertEquals(Verdict.OTHER, verdict(401, REVOKED_WIPE, 200 to """{"user_id":"u1","user":"ana"}"""))
+
+    @Test
+    fun otherRefusalsDeleteNothingAndAskNothingMore() {
+        val cases = mapOf(
+            (401 to """{"error":"Invalid device credential"}""") to Verdict.PAUSED,
+            (401 to """{"error":"device_key_required"}""") to Verdict.PAUSED,
+            (401 to """{"error":"device_wipe_pending"}""") to Verdict.PAUSED,
+            (401 to """{"error":"device_revoked"}""") to Verdict.PAUSED,
+            (401 to """{"error":"device_revoked","wipe":"true"}""") to Verdict.PAUSED,
+            (401 to "<html>") to Verdict.PAUSED,
+            (403 to REVOKED_WIPE) to Verdict.OTHER,
+            (404 to "") to Verdict.OTHER,
+            (302 to "") to Verdict.OUTAGE,
+            (429 to "") to Verdict.OUTAGE,
+            (500 to REVOKED_WIPE) to Verdict.OUTAGE,
+            (503 to """{"code":"unavailable"}""") to Verdict.OUTAGE,
+            (200 to "<html>") to Verdict.OUTAGE,
+        )
+        for ((answer, want) in cases) {
+            assertEquals("$answer", want, verdict(answer.first, answer.second))
+            server.removeContext(SHARED)
+            server.removeContext(DEVICE)
+        }
+        assertEquals(List(cases.size) { SHARED }, seen)
+    }
+
+    @Test
+    fun noAnswerIsAnOutage() {
+        for (e in listOf(SocketTimeoutException(), SSLHandshakeException("x"), IOException("offline"))) assertEquals(Verdict.OUTAGE, api.judge(e))
+        assertEquals(Verdict.OTHER, api.judge(TransferError("damaged")))
+        assertEquals(emptyList<String>(), seen)
+    }
+
+    @Test
+    fun anOutagePausesAfterADayAndAnAnswerEndsIt() {
+        var since: Long? = null
+        var now = 1_000L
+        val clock = OutageClock({ since }, { since = it }, { now })
+        assertFalse(clock.failed())
+        now += OutageClock.LIMIT_MS - 1
+        assertFalse(clock.failed())
+        now += 1
+        assertTrue(clock.failed())
+        clock.answered()
+        assertNull(since)
+        assertFalse(clock.failed())
+        now = 500 // the clock was set back
+        assertFalse(clock.failed())
+        assertEquals(500L, since)
+    }
+
+    /** What is at the chosen place after a save of [answer]: its text, or null once deleted. */
+    private fun saved(before: String, download: (java.io.OutputStream) -> Unit): String? {
+        var doc: ByteArrayOutputStream? = ByteArrayOutputStream().apply { write(before.toByteArray()) }
+        runCatching {
+            saveTo(before.length.toLong(), { ByteArrayOutputStream().also { doc = it } }, { doc = null }, download)
+        }
+        return doc?.toString()
+    }
+
+    @Test
+    fun aRefusedDownloadLeavesTheChosenFileAlone() {
+        route("/api/drive/files/f/download", 401, REVOKED_WIPE)
+        val download = { out: java.io.OutputStream -> Drive(api).download(FileItem("f", "w", "", "a.txt", 1, 3, "", ""), out) }
+        assertEquals("mine", saved("mine", download))
+        assertNull("the picker's empty document goes", saved("", download))
+        assertNull("a half-written copy goes", saved("mine") { it.write(1); throw IOException("cut off") })
+        assertEquals("new", saved("mine") { it.write("new".toByteArray()) })
+        assertEquals("", saved("mine") { })
+    }
+
+    private companion object {
+        const val DEVICE = "/api/drive/device"
+        const val WORKSPACES = "/api/drive/workspaces"
+        const val SHARED = "/api/drive/shared-with-me"
+        const val REVOKED_WIPE = """{"error":"device_revoked","wipe":true}"""
+        const val REVOKED_KEEP = """{"error":"device_revoked","wipe":false}"""
+    }
+}
