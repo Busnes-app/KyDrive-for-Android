@@ -38,6 +38,19 @@ data class SharedItem(val kind: String, val id: String, val workspace: String, v
 /** A transfer whose bytes do not match what the server listed; nothing from it is kept. */
 class TransferError(message: String) : IOException(message)
 
+/** This phone could not read or store a file. It says nothing about the server. */
+open class LocalError(cause: IOException) : IOException(cause)
+
+/** The last step of a save failed, so the document the user chose may hold only part of the file. */
+class IncompleteSave(cause: IOException) : LocalError(cause)
+
+/** Runs [block], which touches only this phone's storage. */
+internal inline fun <T> onThisPhone(block: () -> T): T = try {
+    block()
+} catch (e: IOException) {
+    throw LocalError(e)
+}
+
 /** One folder's contents. */
 data class Listing(val folders: List<Folder>, val files: List<FileItem>)
 
@@ -152,7 +165,7 @@ class Drive(private val api: Api) {
         var base = 0L
         source.use { input ->
             while (base < size) {
-                val len = input.readUpTo(chunk, minOf(CHUNK.toLong(), size - base).toInt())
+                val len = onThisPhone { input.readUpTo(chunk, minOf(CHUNK.toLong(), size - base).toInt()) }
                 if (len == 0) throw TransferError("the file is shorter than its size")
                 var sent = 0
                 var fails = 0

@@ -39,6 +39,7 @@ import org.kysecurity.drive.core.ReviewPairing
 import org.kysecurity.drive.core.TlsPin
 import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
+import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.core.saveTo
 import org.kysecurity.drive.core.Workspace
 import org.kysecurity.drive.lock.Lock
@@ -426,7 +427,7 @@ class MainActivity : SecureActivity() {
             snack(getString(R.string.uploading, name))
             val resolver = app.contentResolver
             Work.run(app, s, getString(R.string.uploaded, name)) {
-                val input = resolver.openInputStream(uri) ?: throw IOException("the picker's file is gone")
+                val input = onThisPhone { resolver.openInputStream(uri) ?: throw IOException("the picker's file is gone") }
                 Drive(s.api(app)).upload(ws.id, p.folder, name, size, null, input)
             }
         }
@@ -458,7 +459,6 @@ class MainActivity : SecureActivity() {
     private suspend fun failed(s: Session, e: Throwable) {
         val (failure, stored) = withContext(Dispatchers.IO) { failure(this@MainActivity, s, e) to store.load() }
         val clock = outageClock(this)
-        val expired = failure.verdict == Verdict.OUTAGE && clock.failed()
         // A refused request says nothing about the phone, so ask before ending a pause or an outage.
         val accepted = failure.verdict == Verdict.OTHER && (paused != null || clock.running) &&
             withContext(Dispatchers.IO) { s.api(this@MainActivity).accepted() }
@@ -467,7 +467,7 @@ class MainActivity : SecureActivity() {
             session?.token != s.token -> return
             // The link ended, here or in a job that met the answer first.
             stored?.token != s.token -> setSession(stored)
-            failure.verdict == Verdict.PAUSED || expired -> paused = failure.verdict
+            failure.pauses -> paused = failure.verdict
             accepted -> paused = null
         }
         render()

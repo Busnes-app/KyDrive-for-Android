@@ -40,7 +40,10 @@
   the device route answered first) says the same. `wipe: true` erases everything
   (`SessionStore.wipe`); `wipe: false` deletes only the session, its key and its signing key.
   Any other 401 (`device_wipe_pending` included) pauses access; each load tries again. Outages
-  pause access after 24 hours (`OutageClock`) and never delete.
+  pause access after 24 hours, or at once if the clock was set back (`OutageClock`), and never
+  delete. Every request counts, background jobs and open files included: `failure` decides the
+  pause and ends files open in other apps. Trouble on the phone itself is a `LocalError`, never
+  an outage.
   Only a success ends a pause or an outage: after a 403 or 404 the app asks the device route first.
 - Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token,
   with a marker that resumes a wipe after a crash. A session that cannot be read is kept;

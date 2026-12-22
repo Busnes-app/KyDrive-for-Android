@@ -104,7 +104,12 @@ There is no sign-in-on-the-phone path. Linking needs the web app open on a secon
 - **`device_revoked`** (owner, 2026-12-22): ask a second route first. Confirmed with
   `wipe: true`, wipe (section 3). Confirmed with `wipe: false`, end the link and keep every
   other key and file. Unconfirmed, treat it as a plain 401.
-- **Outages** delete nothing. After 24 hours without an answer, access pauses.
+- **Outages** delete nothing. After 24 hours without an answer, access pauses. If the phone's
+  clock is set back to before the outage began, access pauses at once. Setting it to just after
+  the start each time still avoids the limit. That is acceptable only while nothing is readable
+  offline: before offline files ship, the limit must also use elapsed time
+  (`elapsedRealtime` plus the boot count).
+- **A pause** also ends files already open in other apps.
 
 ## 2. Threat model
 
@@ -150,6 +155,9 @@ There is no sign-in-on-the-phone path. Linking needs the web app open on a secon
 **Not defended:**
 
 - a server operator reading files;
+- whoever runs the TLS front of the server can make the phone erase its link, by giving both
+  revocation answers. Today that costs linking again. Look at this again before the app stores
+  anything that exists only on the phone (offline changes, photos waiting for upload);
 - malware with root on an unlocked phone;
 - what another app does with a file the user opened in it.
 
@@ -163,7 +171,9 @@ Three kinds of data live on the device:
   adjustable in Settings).
   Until that cache lands with the DocumentsProvider, Open streams instead: `OpenProvider`
   hands the other app a proxy file descriptor whose reads are HTTP ranges pinned to the
-  listed version (`If-Range` on the digest), so nothing is written to disk at all.
+  listed version (`If-Range` on the digest), so opening writes nothing to disk at all.
+  Saving is different: the download is finished and checked in an unnamed temporary file in the
+  app's cache, then copied to the document the user chose.
 - **Keep on device (M5):** pinned files that are never evicted. A WorkManager job
   refreshes them when the server revision changes. The check runs on unmetered networks by
   default.

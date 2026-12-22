@@ -105,6 +105,20 @@ class SessionStoreTest {
     }
 
     @Test
+    fun aKeystoreGoneBusyAfterLoadingStillEndsARevokedLink() {
+        for (wipe in listOf(false, true)) {
+            assertEquals(session, store.load())
+            keys.busy = true
+            store.revoke("kyd_1", wipe)
+            keys.busy = false
+            assertFalse(sealed.exists())
+            assertFalse("session" in keys.held || "signing-1" in keys.held)
+            assertEquals("kept without a wipe", !wipe, kept.all { it.exists() })
+            store.save(session)
+        }
+    }
+
+    @Test
     fun aDamagedSessionIsKeptUntilTheNextLinkReplacesIt() {
         sealed.writeText("damaged")
         assertNull(store.load())

@@ -12,11 +12,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kysecurity.drive.core.ApiError
+import org.kysecurity.drive.core.IncompleteSave
+import org.kysecurity.drive.core.LocalError
 import org.kysecurity.drive.core.OutageClock
 import org.kysecurity.drive.core.TransferError
 import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.judge
+import org.kysecurity.drive.core.pauses
 import javax.net.ssl.SSLException
 
 /**
@@ -32,7 +35,7 @@ object Work {
     fun run(context: Context, session: Session, done: String, block: () -> Unit) {
         val app = context.applicationContext
         scope.launch {
-            val text = runCatching(block).fold({ done }, { failure(app, session, it).text })
+            val text = runCatching(block).fold({ answered(app, session); done }, { failure(app, session, it).text })
             withContext(Dispatchers.Main) {
                 Toast.makeText(app, text, Toast.LENGTH_LONG).show()
                 changed?.invoke()
@@ -49,13 +52,22 @@ object Work {
 /** [id] with the product name (`brand_name`) as `%1$s`, then [args]. */
 fun Context.branded(@StringRes id: Int, vararg args: Any): String = getString(id, getString(R.string.brand_name), *args)
 
-/** What a failed request means for the link, and what to tell the user. */
-class Failure(val verdict: Verdict, val text: String)
+/** What a failed request means for the link, whether it [pauses] access, and what to tell the user. */
+class Failure(val verdict: Verdict, val pauses: Boolean, val text: String)
+
+/** Whether [session] is still this phone's link: an answer about an older one changes nothing. */
+private fun current(context: Context, session: Session) = SessionStore(context).load()?.token == session.token
+
+/** The server answered a request of [session], which ends an outage. */
+fun answered(context: Context, session: Session) {
+    if (current(context, session)) outageClock(context).answered()
+}
 
 /**
  * Judges [e] and deletes what a confirmed revocation calls for, whichever screen or job met the
- * answer first. Nothing else a server answers deletes anything. Off the main thread only: a
- * revocation is confirmed with a second request.
+ * answer first. Nothing else a server answers deletes anything. A pause is decided here too, so
+ * files already open in other apps end with it. Off the main thread only: a revocation is
+ * confirmed with a second request.
  */
 fun failure(context: Context, session: Session, e: Throwable): Failure {
     val verdict = runCatching { session.api(context).judge(e) }.getOrDefault(Verdict.OTHER)
@@ -63,6 +75,7 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         // Keystore trouble here must not end the job: a wipe resumes from its marker.
         runCatching { SessionStore(context).revoke(session.token, verdict == Verdict.WIPE) }
     }
+    val pauses = current(context, session) && verdict.pauses(outageClock(context), OpenProvider::forget)
     val text = when {
         verdict == Verdict.WIPE -> context.branded(R.string.revoked)
         verdict == Verdict.UNLINKED -> context.getString(R.string.unlinked_by_server, session.host)
@@ -74,10 +87,12 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         e is ApiError -> context.branded(R.string.error_server, e.status)
         e.isPinMismatch() -> context.getString(R.string.error_pin, session.host)
         e is SSLException -> context.getString(R.string.error_certificate, session.host)
+        e is IncompleteSave -> context.getString(R.string.error_save_incomplete)
+        e is LocalError -> context.getString(R.string.error_local)
         e is TransferError -> context.getString(R.string.error_transfer)
         else -> context.getString(R.string.error_unreachable, session.host)
     }
-    return Failure(verdict, text)
+    return Failure(verdict, pauses, text)
 }
 
 /** The outage clock, kept across launches. Its start time is not a secret. */

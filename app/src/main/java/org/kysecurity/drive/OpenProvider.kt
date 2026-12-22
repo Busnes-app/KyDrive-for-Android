@@ -15,7 +15,6 @@ import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
-import org.kysecurity.drive.core.ApiError
 import org.kysecurity.drive.core.Drive
 import org.kysecurity.drive.core.FileItem
 import org.kysecurity.drive.core.RangeReader
@@ -53,10 +52,10 @@ class OpenProvider : ContentProvider() {
         // even between the lookup above and here, leaves this reader dead.
         val range = RangeReader(o.file.size, WINDOW, { generation == o.generation && !Lock.app.isLocked() }) { off, len ->
             try {
-                drive.range(o.file, off, len)
-            } catch (e: ApiError) {
-                // Revoked while another app reads: act on it now, as any other request would.
-                if (e.revoked) failure(app, o.session, e)
+                drive.range(o.file, off, len).also { answered(app, o.session) }
+            } catch (e: Exception) {
+                // Revoked or paused while another app reads: act on it now, as any other request would.
+                failure(app, o.session, e)
                 throw e
             }
         }
@@ -98,7 +97,7 @@ class OpenProvider : ContentProvider() {
             return Uri.Builder().scheme("content").authority("${context.packageName}.open").appendPath(token).build()
         }
 
-        /** Unlink and revoke: no granted URI opens again, and open ones stop reading. */
+        /** Unlink, revoke and pause: no granted URI opens again, and open ones stop reading. */
         fun forget() {
             generation++
             opened.clear()

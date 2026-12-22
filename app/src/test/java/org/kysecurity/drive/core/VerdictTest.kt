@@ -144,21 +144,64 @@ class VerdictTest {
         clock.answered()
         assertNull(since)
         assertFalse(clock.failed())
-        now = 500 // the clock was set back
+    }
+
+    @Test
+    fun aClockSetBackDuringAnOutagePausesUntilTheServerAnswers() {
+        var since: Long? = null
+        var now = 1_000L
+        val clock = OutageClock({ since }, { since = it }, { now })
+        assertFalse(clock.failed())
+        now = 500
+        assertTrue(clock.failed())
+        assertEquals("the start is kept", 1_000L, since)
+        clock.answered()
+        assertFalse(clock.running)
         assertFalse(clock.failed())
         assertEquals(500L, since)
+    }
+
+    @Test
+    fun onlyAPauseEndsFilesOpenInOtherApps() {
+        var since: Long? = null
+        var now = 1_000L
+        var closed = 0
+        val clock = OutageClock({ since }, { since = it }, { now })
+        fun pauses(v: Verdict) = v.pauses(clock) { closed++ }
+        for (v in listOf(Verdict.OTHER, Verdict.UNLINKED, Verdict.WIPE)) assertFalse(pauses(v))
+        assertNull("only an outage starts the clock", since)
+        assertFalse(pauses(Verdict.OUTAGE))
+        assertEquals(0, closed)
+        assertTrue(pauses(Verdict.PAUSED))
+        assertEquals(1, closed)
+        now += OutageClock.LIMIT_MS
+        assertTrue(pauses(Verdict.OUTAGE))
+        assertEquals(2, closed)
+    }
+
+    @Test
+    fun troubleOnThisPhoneIsNotAnOutage() {
+        assertEquals(Verdict.OTHER, api.judge(LocalError(IOException("disk full"))))
+        assertEquals(Verdict.OTHER, api.judge(IncompleteSave(IOException("disk full"))))
+        val gone = object : java.io.InputStream() {
+            override fun read(): Int = throw IOException("card removed")
+        }
+        route("/api/drive/workspaces/w/upload-sessions", 200, """{"id":"s"}""")
+        assertThrows(LocalError::class.java) { Drive(api).upload("w", "", "a.txt", 3, null, gone) }
     }
 
     /** The chosen document, which held [before], after a save of [download]. No temporary file may stay. */
     private fun saved(before: String, download: (java.io.OutputStream) -> Unit): String {
         val dir = createTempDirectory().toFile()
         var doc = ByteArrayOutputStream().apply { write(before.toByteArray()) }
-        runCatching {
-            saveTo(dir, { ByteArrayOutputStream().also { doc = it } }) {
+        var opened = false
+        val result = runCatching {
+            saveTo(dir, { opened = true; ByteArrayOutputStream().also { doc = it } }) {
                 assertEquals("no named copy while downloading", 0, dir.list()?.size)
                 download(it)
             }
         }
+        assertEquals("opened only after a finished download", result.isSuccess, opened)
         assertEquals(0, dir.list()?.size)
         dir.delete()
         return doc.toString()
@@ -187,7 +230,11 @@ class VerdictTest {
     fun aFailedSaveIsReported() {
         val dir = createTempDirectory().toFile()
         assertThrows(IOException::class.java) { saveTo(dir, { ByteArrayOutputStream() }) { throw IOException("cut off") } }
-        assertThrows(IOException::class.java) { saveTo(dir, { throw IOException("not writable") }) { it.write(1) } }
+        assertThrows(LocalError::class.java) { saveTo(dir, { throw IOException("not writable") }) { it.write(1) } }
+        val full = object : java.io.OutputStream() {
+            override fun write(b: Int) = throw IOException("full")
+        }
+        assertThrows(IncompleteSave::class.java) { saveTo(dir, { full }) { it.write(1) } }
         assertEquals(0, dir.list()?.size)
         dir.delete()
     }

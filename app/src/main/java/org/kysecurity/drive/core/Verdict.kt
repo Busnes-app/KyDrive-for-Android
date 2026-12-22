@@ -2,7 +2,6 @@ package org.kysecurity.drive.core
 
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.io.RandomAccessFile
@@ -30,7 +29,7 @@ enum class Verdict {
  * gives the same answer, wipe flag included; blocking then, so call it off the main thread.
  */
 fun Api.judge(e: Throwable): Verdict = when {
-    e is TransferError -> Verdict.OTHER
+    e is TransferError || e is LocalError -> Verdict.OTHER
     e !is ApiError -> if (e is IOException) Verdict.OUTAGE else Verdict.OTHER
     e.revoked -> when (val second = probe(e.path)) {
         null -> Verdict.OTHER // the server accepts the phone after all
@@ -60,9 +59,9 @@ class OutageClock(private val since: () -> Long?, private val store: (Long?) -> 
     /** Records a failure; true once the outage has lasted long enough to pause access. */
     fun failed(): Boolean {
         val at = now()
-        // A start in the future means the clock was set back: count again from now.
-        val start = since()?.takeIf { it <= at } ?: at.also(store)
-        return at - start >= LIMIT_MS
+        val start = since() ?: at.also(store)
+        // A start in the future means the clock was set back, so nothing says how long it has been.
+        return at < start || at - start >= LIMIT_MS
     }
 
     companion object {
@@ -71,27 +70,41 @@ class OutageClock(private val since: () -> Long?, private val store: (Long?) -> 
 }
 
 /**
+ * Whether this verdict on a failed request pauses access, counting an outage on [clock]. A pause
+ * also ends every file handed to another app, through [closeFiles].
+ */
+fun Verdict.pauses(clock: OutageClock, closeFiles: () -> Unit): Boolean =
+    (this == Verdict.PAUSED || (this == Verdict.OUTAGE && clock.failed())).also { if (it) closeFiles() }
+
+/**
  * Saves a [download] to the document the user chose. The download is finished and checked in a
  * temporary file under [dir] first, and only then does [open] truncate the document: a download
  * that fails at any point leaves it as it was. Nothing here deletes the document, because the
  * app can't tell one the picker just made from one that was already there.
  *
- * The temporary file loses its name as soon as it is open, so a crash leaves no copy behind.
+ * The temporary file loses its name before anything is written to it, so it is gone however this
+ * ends, a killed process included. Throws [IncompleteSave] when only the last copy failed.
  */
 fun saveTo(dir: File, open: () -> OutputStream, download: (OutputStream) -> Unit) {
-    val name = File.createTempFile("save", null, dir)
-    val temp = try {
-        RandomAccessFile(name, "rw")
-    } finally {
-        name.delete()
+    val temp = onThisPhone {
+        val name = File.createTempFile("save", null, dir)
+        try {
+            RandomAccessFile(name, "rw")
+        } finally {
+            name.delete()
+        }
     }
     temp.use {
-        FileOutputStream(it.fd).buffered().let { out ->
-            download(out)
-            out.flush()
+        download(object : OutputStream() {
+            override fun write(b: Int) = onThisPhone { it.write(b) }
+            override fun write(b: ByteArray, off: Int, len: Int) = onThisPhone { it.write(b, off, len) }
+        })
+        onThisPhone { it.seek(0) }
+        val out = onThisPhone(open)
+        try {
+            out.use { o -> FileInputStream(it.fd).copyTo(o) }
+        } catch (e: IOException) {
+            throw IncompleteSave(e)
         }
-        it.seek(0)
-        val copy = FileInputStream(it.fd)
-        open().use { out -> copy.copyTo(out) }
     }
 }
