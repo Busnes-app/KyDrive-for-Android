@@ -80,14 +80,49 @@
   `OpenProvider` serves nothing while locked. A wipe removes the lock with everything else.
 - The default build has no Google Play Services and no proprietary SDKs, so F-Droid can
   ship it. No analytics and no crash SDK.
-- Signed release artifacts are built by `.github/workflows/release.yml` on `v*` tags in the
-  `release` environment using env-backed `signingConfigs.release` (`KY_RELEASE_STORE_FILE`,
-  `KY_RELEASE_STORE_PASSWORD`, `KY_RELEASE_KEY_ALIAS`, `KY_RELEASE_KEY_PASSWORD`), producing
-  the signed Krotri artifacts (`krotriPlay` AAB, `krotriGithub` APK, and `krotriFdroid` APK
-  for our own F-Droid repo) with fixture scans across both the `.aab` and APKs, SHA-256
-  checksums, and provenance attestation (`kyFdroid` is built and signed by the main F-Droid
-  repository). Unsigned PR builds omit `KY_RELEASE_STORE_FILE`. Store listing, Data Safety,
-  and reviewer qualification notes live in `docs/play-store/` and `fastlane/metadata/android/en-US/`.
+- Signed release artifacts are built unsigned and then inspected, signed, attested, tagged,
+  and published by `.github/workflows/release.yml` (`workflow_dispatch` on `main` with the
+  `version` input; protected by `concurrency: release`; never push release tags by hand).
+  `validate-and-build` checks out `github.sha`, verifies `main` ancestry, matches `version`
+  against `app/build.gradle.kts`, enforces monotonic `versionCode` and non-decreasing
+  `versionName`, runs `scripts/check-no-binaries.sh`, builds unsigned `krotriPlay` AAB and
+  `krotriGithub`/`krotriFdroid` APKs (`kyFdroid` is built and signed by the main F-Droid
+  repository), and runs `checkExportedComponents*Release`, zero-Google mapping, and fixture
+  checks. A dedicated read-only `inspect-unsigned` job (`permissions: { contents: read }`, no
+  `id-token`, no signing environment, no repo checkout) validates canonical ZIP structure
+  (accepting local extra fields up to 16 KiB for AGP/`zipalign` alignment padding, central-
+  directory extra fields, standard mode bits, and `aapt2 optimize` mixed-case short names
+  under `res/`; refusing prepended/trailing bytes, archive/entry comments, gaps, ZIP64, header
+  mismatches, encryption, unsupported methods, unsafe names, Unicode NFC/NFD collisions, case
+  collisions outside `res/`, corrupt CRC/deflate streams, and zip bombs) and inspects all
+  three unsigned files with pinned `aapt2` (`36.0.0`) and SHA-256-pinned Google `bundletool`
+  (`applicationId`, `versionName`, `versionCode`, non-debuggable, single `base` module, zero
+  native `.so` libraries, no fixtures, and manifest `org.kysecurity.release.brand`/`channel`
+  consistency — which catches mislabelled/swapped files, while protection against compromised
+  build dependencies relies on `gradle/verification-metadata.xml`, commit-pinned Actions, and
+  review) before emitting verified SHA-256 digests. The isolated `sign-and-publish` job
+  (`environment: release`, no repo checkout, no `bundletool`/`aapt2`) re-checks `main`
+  ancestry, reads `gradle/release-signing-cert-sha256.txt` at `github.sha` (failing closed if
+  empty), verifies the unsigned files match those digests, checks the keystore certificate
+  SHA-256 before signing, signs the AAB (`jarsigner -sigfile RELEASE`) and APKs (`zipalign
+  -P 16` + `apksigner` v2/v3 only, `--v1-signing-enabled false`, verified at
+  `--min-sdk-version 31`), verifies certificate SHA-256 on every signed file, verifies via a
+  single entry point that every ZIP entry's decompressed content is unchanged (allowing only
+  `META-INF/MANIFEST.MF`, `META-INF/RELEASE.SF`, and `META-INF/RELEASE.{RSA,EC,DSA}` on the
+  AAB and zero added entries on APKs), attests provenance for `github.sha`, creates
+  `refs/tags/v<version>` via the Git Refs API and reads it back, uploads to a draft release,
+  verifies asset names, `state=uploaded`, sizes, and `sha256:` digests by release ID, and
+  publishes. Halfway recovery: a failed release can leave a harmless public provenance record;
+  once `refs/tags/v<version>` exists it is public and **must never be deleted or moved**;
+  **never** publish a partial draft (delete only an unfinished draft if needed), fix the
+  issue, and bump `versionCode` + `versionName` on `main`. The byte-identical shared
+  `scripts/release_verify.py`, app config `scripts/release_config.json`, and hostile-fixture +
+  parity/SHA-256 suite `scripts/test_release_verify.py` run in CI. `settings.gradle.kts` reads
+  Maven Central through `MavenCentralMirror` before `mavenCentral()` and filters
+  `gradlePluginPortal()` with `excludeGroupByRegex("org\\.jetbrains\\.kotlin.*")` so non-Kotlin
+  plugin dependencies route through the mirror without Kotlin marker drift. Unsigned PR builds
+  omit `KY_RELEASE_STORE_FILE`. Store listing, Data Safety, and reviewer qualification notes
+  live in `docs/play-store/` and `fastlane/metadata/android/en-US/`.
 - The wire layer is `org.kysecurity.drive.core`: no Android imports, so iOS can mirror it.
   It uses the platform's `HttpURLConnection` and `org.json`.
 - User documentation is the mdBook manual under `docs/`, in the Ky suite's documentation
