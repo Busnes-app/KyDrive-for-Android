@@ -1,0 +1,36 @@
+{
+  "min_sdk": 31,
+  "aab_sig_base": "RELEASE",
+  "artifacts": [
+    {
+      "output_key": "play_aab_sha256",
+      "kind": "aab",
+      "app_id": "org.kysecurity.drive",
+      "brand": "krotri",
+      "channel": "play",
+      "unsigned_name": "krotri-drive-{tag}-play-unsigned.aab",
+      "signed_name": "krotri-drive-{tag}-play.aab",
+      "expected_so": []
+    },
+    {
+      "output_key": "github_apk_sha256",
+      "kind": "apk",
+      "app_id": "org.kysecurity.drive",
+      "brand": "krotri",
+      "channel": "github",
+      "unsigned_name": "krotri-drive-{tag}-github-unsigned.apk",
+      "signed_name": "krotri-drive-{tag}-github.apk",
+      "expected_so": []
+    },
+    {
+      "output_key": "fdroid_apk_sha256",
+      "kind": "apk",
+      "app_id": "org.kysecurity.drive",
+      "brand": "krotri",
+      "channel": "fdroid",
+      "unsigned_name": "krotri-drive-{tag}-fdroid-unsigned.apk",
+      "signed_name": "krotri-drive-{tag}-fdroid.apk",
+      "expected_so": []
+    }
+  ]
+}

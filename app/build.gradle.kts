@@ -113,20 +113,25 @@ android {
             dimension = "brand"
             isDefault = true
             applyBrand("krotri", krotriBrand)
+            manifestPlaceholders["kyBrand"] = "krotri"
         }
         create("ky") {
             dimension = "brand"
             applyBrand("ky", kyBrand)
+            manifestPlaceholders["kyBrand"] = "ky"
         }
         create("play") {
             dimension = "channel"
             isDefault = true
+            manifestPlaceholders["kyChannel"] = "play"
         }
         create("github") {
             dimension = "channel"
+            manifestPlaceholders["kyChannel"] = "github"
         }
         create("fdroid") {
             dimension = "channel"
+            manifestPlaceholders["kyChannel"] = "fdroid"
         }
     }
 
