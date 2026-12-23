@@ -6,7 +6,9 @@
 # a throwaway server (scripts/screenshot-server.sh) and captures the linked screens.
 set -euo pipefail
 sdk=${ANDROID_HOME:?set ANDROID_HOME}
-adb=$sdk/platform-tools/adb
+ADB=$sdk/platform-tools/adb
+# shellcheck source=scripts/adb-limit.sh
+. "$(dirname "${BASH_SOURCE[0]}")/adb-limit.sh"
 # avdmanager and the emulator disagree on the default AVD directory on some hosts.
 export ANDROID_AVD_HOME=${ANDROID_AVD_HOME:-$HOME/.android/avd}
 mkdir -p "$ANDROID_AVD_HOME"
@@ -34,17 +36,17 @@ if [ -n "${KYDRIVE_SERVER_BIN:-}" ]; then
 fi
 ./gradlew -q ":app:assemble${variant}Debug" -PallowScreenshots=true "${ca[@]}"
 apk="app/build/outputs/apk/${apk_dir}/debug/${apk_file}"
-key() { "$adb" -s "$serial" shell input keyevent "$1"; }
+key() { adb -s "$serial" shell input keyevent "$1"; }
 
 # Taps the centre of the first node whose text or content-desc is exactly $1.
 tap() {
-  "$adb" -s "$serial" shell uiautomator dump /sdcard/ui.xml > /dev/null
-  bounds=$("$adb" -s "$serial" exec-out cat /sdcard/ui.xml |
+  adb -s "$serial" shell uiautomator dump /sdcard/ui.xml > /dev/null
+  bounds=$(adb -s "$serial" exec-out cat /sdcard/ui.xml |
     grep -oE "(text|content-desc)=\"$1\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" |
     head -1 | grep -oE '[0-9]+' | tail -4 | tr '\n' ' ')
   [ -n "$bounds" ] || { echo "no node named '$1' on screen" >&2; exit 1; }
   read -r x1 y1 x2 y2 <<< "$bounds"
-  "$adb" -s "$serial" shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+  adb -s "$serial" shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
 }
 
 # Saves screen $1 once text containing $2, unique to that screen, is in the view tree and
@@ -54,14 +56,14 @@ shot() {
   file=$out/$form-$mode-$1.png
   found=
   for _ in $(seq 30); do
-    "$adb" -s "$serial" shell uiautomator dump /sdcard/ui.xml > /dev/null
-    "$adb" -s "$serial" exec-out cat /sdcard/ui.xml | grep -qF "text=\"$2" && { found=1; break; }
+    adb -s "$serial" shell uiautomator dump /sdcard/ui.xml > /dev/null
+    adb -s "$serial" exec-out cat /sdcard/ui.xml | grep -qF "text=\"$2" && { found=1; break; }
     sleep 1
   done
   [ -n "$found" ] || { echo "screen $1 never showed '$2' ($form, $mode)" >&2; exit 1; }
   rm -f "$file"
   for _ in $(seq 30); do
-    "$adb" -s "$serial" exec-out screencap -p > "$file.new"
+    adb -s "$serial" exec-out screencap -p > "$file.new"
     if ! cmp -s "$file.new" "$prev" && cmp -s "$file.new" "$file"; then
       rm "$file.new"
       prev=$file
@@ -96,32 +98,32 @@ for form in phone tablet; do
     -no-snapshot -gpu swiftshader_indirect > "/tmp/$avd.log" 2>&1 &
   emu=$!
   trap 'kill $emu 2>/dev/null || true; [ -z "$server" ] || scripts/screenshot-server.sh stop "$server"' EXIT
-  booted() { [ "$("$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
+  booted() { [ "$(ADB_LIMIT=10 adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
   fail() { echo "$1; last emulator output:" >&2; tail -40 "/tmp/$avd.log" >&2; exit 1; }
-  timeout 300 "$adb" -s "$serial" wait-for-device || fail "adb never saw $serial"
-  for _ in $(seq 150); do
-    booted && break
+  ADB_LIMIT=300 adb -s "$serial" wait-for-device || fail "adb never saw $serial"
+  boot_end=$((SECONDS + 300))
+  until booted; do
+    [ "$SECONDS" -lt "$boot_end" ] || fail "boot timed out"
     kill -0 $emu || fail "emulator exited"
     sleep 2
   done
-  booted || fail "boot timed out"
-  "$adb" -s "$serial" shell settings put global window_animation_scale 0
-  "$adb" -s "$serial" shell settings put global transition_animation_scale 0
-  "$adb" -s "$serial" shell settings put global animator_duration_scale 0
+  adb -s "$serial" shell settings put global window_animation_scale 0
+  adb -s "$serial" shell settings put global transition_animation_scale 0
+  adb -s "$serial" shell settings put global animator_duration_scale 0
   # A frozen status bar, so captures differ only when the app's screen does.
-  "$adb" -s "$serial" shell settings put global sysui_demo_allowed 1
+  adb -s "$serial" shell settings put global sysui_demo_allowed 1
   for cmd in "enter" "clock -e hhmm 1200" "notifications -e visible false" \
     "battery -e level 100 -e plugged false" "network -e wifi show -e level 4 -e mobile hide"; do
     # shellcheck disable=SC2086 # each entry is a command and its extras
-    "$adb" -s "$serial" shell am broadcast -a com.android.systemui.demo -e command $cmd > /dev/null
+    adb -s "$serial" shell am broadcast -a com.android.systemui.demo -e command $cmd > /dev/null
   done
-  "$adb" -s "$serial" install -r "$apk" > /dev/null
+  ADB_LIMIT=180 adb -s "$serial" install -r "$apk" > /dev/null
 
   for mode in light dark; do
     if [ $mode = dark ]; then night=yes; else night=no; fi
-    "$adb" -s "$serial" shell cmd uimode night $night
-    "$adb" -s "$serial" shell pm clear org.kysecurity.drive > /dev/null
-    "$adb" -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
+    adb -s "$serial" shell cmd uimode night $night
+    adb -s "$serial" shell pm clear org.kysecurity.drive > /dev/null
+    adb -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
     if [ "$brand_profile" = krotri ]; then
       shot link "Sign in to $brand"
       tap "Try demo"
@@ -131,8 +133,8 @@ for form in phone tablet; do
       tap Settings
       shot demo-settings "Exit demo"
       tap "Exit demo"
-      "$adb" -s "$serial" shell pm clear org.kysecurity.drive > /dev/null
-      "$adb" -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
+      adb -s "$serial" shell pm clear org.kysecurity.drive > /dev/null
+      adb -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
     else
       shot link "On a computer, open $brand"
     fi
@@ -143,8 +145,8 @@ for form in phone tablet; do
     fi
     # Linked: a fresh one-time code per mode, handed in as if scanned.
     link=$(scripts/screenshot-server.sh link "$server")
-    "$adb" -s "$serial" shell am force-stop org.kysecurity.drive
-    "$adb" -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity --es screenshot_link "'$link'" > /dev/null
+    adb -s "$serial" shell am force-stop org.kysecurity.drive
+    adb -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity --es screenshot_link "'$link'" > /dev/null
     shot confirm "This links the phone to"
     tap Link
     # Linking offers the lock once; the flow turns it on later, from Settings.
@@ -174,16 +176,16 @@ for form in phone tablet; do
     tap "Lock $brand with a PIN"
     shot pin "8 to 12 digits"
     tap "New PIN"
-    "$adb" -s "$serial" shell input text 73915062
+    adb -s "$serial" shell input text 73915062
     tap "New PIN again"
-    "$adb" -s "$serial" shell input text 73915062
+    adb -s "$serial" shell input text 73915062
     tap OK
     shot lock "Lock after leaving the app"
-    "$adb" -s "$serial" shell am force-stop org.kysecurity.drive
-    "$adb" -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
+    adb -s "$serial" shell am force-stop org.kysecurity.drive
+    adb -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
     shot unlock "$brand is locked"
     tap PIN
-    "$adb" -s "$serial" shell input text 73915062
+    adb -s "$serial" shell input text 73915062
     # Enter, not the button: on a landscape tablet the keyboard covers it.
     key ENTER
     shot unlocked "Budget 2026.xlsx"
@@ -197,7 +199,8 @@ for form in phone tablet; do
     shot active-again "Budget 2026.xlsx"
   done
 
-  "$adb" -s "$serial" emu kill > /dev/null || true
+  adb -s "$serial" emu kill > /dev/null || true
+  with_limit 60 tail --pid="$emu" -f /dev/null || kill -9 "$emu" || true
   wait $emu || true
   trap '[ -z "$server" ] || scripts/screenshot-server.sh stop "$server"' EXIT
 done
