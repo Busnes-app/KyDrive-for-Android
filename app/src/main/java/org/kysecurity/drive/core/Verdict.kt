@@ -45,6 +45,12 @@ fun Api.judge(e: Throwable): Verdict = when {
 }
 
 /**
+ * This verdict once the deletion it calls for was tried: a phone that is [stillLinked] because the
+ * deletion failed is paused, not unlinked. The next answer tries again.
+ */
+fun Verdict.settled(stillLinked: Boolean): Verdict = if (this == Verdict.UNLINKED && stillLinked) Verdict.PAUSED else this
+
+/**
  * How long the server has been failing to answer. Access pauses once that reaches [LIMIT_MS];
  * [since] and [store] keep the start of the outage across launches.
  */

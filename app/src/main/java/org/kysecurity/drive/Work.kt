@@ -20,6 +20,7 @@ import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.judge
 import org.kysecurity.drive.core.pauses
+import org.kysecurity.drive.core.settled
 import javax.net.ssl.SSLException
 
 /**
@@ -74,12 +75,13 @@ fun answered(context: Context, session: Session) {
  * confirmed with a second request.
  */
 fun failure(context: Context, session: Session, e: Throwable): Failure {
-    val verdict = runCatching { session.api(context).judge(e) }.getOrDefault(Verdict.OTHER)
-    if (verdict == Verdict.UNLINKED || verdict == Verdict.WIPE) {
+    val judged = runCatching { session.api(context).judge(e) }.getOrDefault(Verdict.OTHER)
+    if (judged == Verdict.UNLINKED || judged == Verdict.WIPE) {
         // Keystore trouble here must not end the job: a wipe resumes from its marker.
-        runCatching { SessionStore(context).revoke(session.token, verdict == Verdict.WIPE) }
+        runCatching { SessionStore(context).revoke(session.token, judged == Verdict.WIPE) }
     }
     val mine = current(context, session)
+    val verdict = judged.settled(stillLinked = mine)
     // A plain 401 can come from a session-only route while the device itself is still accepted.
     // Ask the device route once before pausing and ending files open in other apps; if the phone
     // is accepted, only this request was refused.

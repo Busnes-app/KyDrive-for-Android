@@ -314,4 +314,11 @@ class VerdictTest {
         const val REVOKED_WIPE = """{"error":"device_revoked","wipe":true}"""
         const val REVOKED_KEEP = """{"error":"device_revoked","wipe":false}"""
     }
+
+    @Test
+    fun aLinkThatCouldNotBeDeletedIsPausedNotUnlinked() {
+        assertEquals(Verdict.PAUSED, Verdict.UNLINKED.settled(stillLinked = true))
+        assertEquals(Verdict.UNLINKED, Verdict.UNLINKED.settled(stillLinked = false))
+        for (v in Verdict.entries - Verdict.UNLINKED) assertEquals(v, v.settled(stillLinked = true))
+    }
 }
