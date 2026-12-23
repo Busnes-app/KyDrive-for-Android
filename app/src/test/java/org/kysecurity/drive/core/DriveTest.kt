@@ -34,6 +34,7 @@ class DriveTest {
             val (status, body) = when (step) {
                 "POST upload-sessions" -> 201 to """{"id":"s1"}"""
                 "PUT s1" -> 204 to ""
+                "DELETE s1" -> 500 to "" // changes nothing: the busy answer is the one reported
                 else -> left.removeFirstOrNull()?.let { (status, retry) ->
                     retry?.let { ex.responseHeaders.add("Retry-After", it) }
                     status to """{"error":"busy"}"""
@@ -58,7 +59,7 @@ class DriveTest {
     fun aServerThatStaysBusyIsReportedAfterFiveTries() {
         val e = assertThrows(ApiError::class.java) { upload(*Array(9) { 503 to "5" }) }
         assertEquals(503, e.status)
-        assertEquals(5, seen.count { it == "POST complete" })
+        assertEquals(listOf("POST upload-sessions", "PUT s1") + List(5) { "POST complete" } + "DELETE s1", seen)
         assertEquals(4, waits.size)
     }
 
@@ -70,7 +71,7 @@ class DriveTest {
             seen.clear()
             val e = assertThrows(ApiError::class.java) { upload(answer) }
             assertEquals(answer.first, e.status)
-            assertEquals(1, seen.count { it == "POST complete" })
+            assertEquals(listOf("POST upload-sessions", "PUT s1", "POST complete"), seen)
         }
         assertTrue(waits.isEmpty())
     }

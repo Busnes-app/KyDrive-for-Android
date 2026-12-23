@@ -171,22 +171,28 @@ class Drive(private val api: Api, private val pause: (Long) -> Unit = { Thread.s
                 base += len
             }
         }
-        return file(complete("$path/complete"))
+        return file(complete(path))
     }
 
     /**
      * Saves a fully sent upload. A 503 with `Retry-After` is KyDrive saying that it saved nothing
-     * and still holds the bytes, so only this step is sent again, after the wait it names.
+     * and still holds the bytes, so only this step is sent again, after the wait it names. After
+     * the last such answer it cancels [session], which nothing would use again. After any other
+     * failure it leaves [session] alone: the file may be saved, or still being saved.
      */
-    private fun complete(path: String): JSONObject {
+    private fun complete(session: String): JSONObject {
         var tries = 0
         while (true) {
-            val conn = api.open("POST", path)
+            val conn = api.open("POST", "$session/complete")
             val wait = conn.getHeaderField("Retry-After")?.toLongOrNull()
             try {
                 return with(api) { conn.answer { Api.parse(it) } }
             } catch (e: ApiError) {
-                if (e.status != 503 || wait == null || ++tries == COMPLETE_TRIES) throw e
+                if (e.status != 503 || wait == null) throw e
+                if (++tries == COMPLETE_TRIES) {
+                    runCatching { api.call("DELETE", session) } // if this fails, it expires on the server
+                    throw e
+                }
                 pause(wait.coerceIn(1, 30) * 1000)
             }
         }
