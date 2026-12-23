@@ -7,6 +7,7 @@
 | That is not a Krotri Drive link code | Scan the server's phone-link QR code, not a browser sign-in, desktop link or file-share QR code |
 | Code was already used or expired | Generate a fresh code and scan within two minutes |
 | Signed out, or access is paused | Nothing was deleted. Tap **Try again**, or open the app again once the server is reachable. If **Signed out** stays, link again with a new code for the same account |
+| Your organization isn't active right now | Nothing was deleted, and your files open again when it is active. Tap **Try again** then. An upload that was under way has to be started again |
 | Phone holds another account's files | Unlink in Settings before switching account or server |
 | Could not reach the server | Check Wi-Fi/mobile data, LAN/VPN requirements, DNS and the exact HTTPS hostname |
 | Phone does not trust the certificate | Ask the operator to check validity dates, hostname and complete certificate chain to Android system CAs; the app also enforces its certificate-strength policy |

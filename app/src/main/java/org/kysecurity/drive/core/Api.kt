@@ -13,11 +13,14 @@ import javax.net.ssl.HttpsURLConnection
 
 /**
  * A non-2xx answer from [path]. [code] is the server's `error` text, never shown verbatim to the
- * user. [wipe] is null unless the answer carried it as a boolean.
+ * user, and [reason] its `code`. [wipe] is null unless the answer carried it as a boolean.
  */
-class ApiError(val status: Int, val code: String, val wipe: Boolean?, val path: String) : IOException("KyDrive answered $status") {
+class ApiError(val status: Int, val code: String, val wipe: Boolean?, val path: String, val reason: String) : IOException("KyDrive answered $status") {
     /** The server says this device was revoked. One such answer deletes nothing: see [judge]. */
     val revoked: Boolean get() = status == 401 && code == "device_revoked" && wipe != null
+
+    /** KyDrive's own answer that the person's organization is stopped for now. It ends nothing. */
+    val inactive: Boolean get() = status == 403 && reason == "org_not_active"
 }
 
 /** The token answer from `POST /api/devices/token`. */
@@ -210,7 +213,7 @@ class Api(
 
         internal fun error(conn: HttpURLConnection): ApiError {
             val json = conn.errorStream?.use { runCatching { parse(it.readBounded(4096)) }.getOrNull() }
-            return ApiError(conn.responseCode, json?.optString("error").orEmpty(), json?.opt("wipe") as? Boolean, conn.url.path)
+            return ApiError(conn.responseCode, json?.optString("error").orEmpty(), json?.opt("wipe") as? Boolean, conn.url.path, json?.opt("code") as? String ?: "")
         }
 
         internal fun parse(text: String): JSONObject = try {

@@ -651,6 +651,7 @@ class MainActivity : SecureActivity() {
 
     private fun linkFailure(e: Throwable, host: String): String = when {
         e is ApiError && e.status == 400 -> getString(R.string.link_expired)
+        e is ApiError && e.inactive -> getString(R.string.error_org_inactive)
         e is ApiError -> branded(R.string.link_refused, e.status)
         e is UnfinishedWipe -> branded(R.string.link_wipe_unfinished)
         e.isPinMismatch() -> getString(R.string.error_pin, host)
@@ -669,15 +670,17 @@ class MainActivity : SecureActivity() {
         val linked = (s != null && paused == null) || demoActive
         val krotri = BuildConfig.HOSTED_SERVER.isNotEmpty()
         val busy = linking || ReviewExchangeState.inFlight.value
+        // A stopped organization stops a new link too, so only trying again is offered.
+        val canLink = !linked && !busy && paused != Verdict.INACTIVE
         val p = stack.lastOrNull()
         fun View.shown(on: Boolean) { visibility = if (on) View.VISIBLE else View.GONE }
         findViewById<View>(R.id.link).shown(!linked)
         findViewById<View>(R.id.nav).shown(linked)
         findViewById<View>(R.id.list).shown(linked && adapter.rows.isNotEmpty())
-        findViewById<View>(R.id.signin_account).shown(!linked && krotri && !busy)
-        findViewById<View>(R.id.enter_code).shown(!linked && krotri && !busy)
-        findViewById<View>(R.id.scan).shown(!linked && !krotri && !busy)
-        findViewById<View>(R.id.scan_secondary).shown(!linked && krotri && !busy)
+        findViewById<View>(R.id.signin_account).shown(canLink && krotri)
+        findViewById<View>(R.id.enter_code).shown(canLink && krotri)
+        findViewById<View>(R.id.scan).shown(canLink && !krotri)
+        findViewById<View>(R.id.scan_secondary).shown(canLink && krotri)
         findViewById<View>(R.id.try_demo).shown(!linked && krotri && paused == null && !busy)
         findViewById<View>(R.id.retry).shown(paused != null && !busy)
         findViewById<View>(R.id.linking).shown(!linked && busy)
@@ -702,12 +705,14 @@ class MainActivity : SecureActivity() {
         )
         findViewById<TextView>(R.id.link_title).text = when {
             paused == Verdict.OUTAGE -> getString(R.string.link_paused_title)
+            paused == Verdict.INACTIVE -> getString(R.string.link_org_inactive_title)
             paused != null -> getString(R.string.link_signed_out_title)
             krotri -> branded(R.string.signin_title)
             else -> getString(R.string.link_title)
         }
         findViewById<TextView>(R.id.link_body).text = when {
             paused == Verdict.OUTAGE && s != null -> getString(R.string.link_paused_body, s.host)
+            paused == Verdict.INACTIVE -> getString(R.string.link_org_inactive_body)
             paused != null && s != null -> getString(R.string.link_signed_out_body, s.host)
             krotri -> getString(R.string.signin_body, BuildConfig.ACCOUNT_NAME)
             else -> branded(R.string.link_body)

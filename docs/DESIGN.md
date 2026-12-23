@@ -110,6 +110,8 @@ There is no sign-in-on-the-phone path. Linking needs the web app open on a secon
   date and time play no part. The count starts at the first failed request, which is enough only
   while nothing is readable offline: before offline files ship, it must start at the server's last
   answer.
+- **A stopped organization** (`403` with the `code` `org_not_active`) pauses access and deletes nothing.
+  Only **Try again** is offered. Uploads that must outlive a stop need an upload list first.
 - **A pause** also ends files already open in other apps.
 
 ## 2. Threat model

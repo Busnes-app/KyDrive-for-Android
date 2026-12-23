@@ -17,6 +17,9 @@ enum class Verdict {
     /** The server did not accept the phone. Access pauses and is tried again. */
     PAUSED,
 
+    /** The person's organization is stopped for now. Access pauses; the link and everything else stay. */
+    INACTIVE,
+
     /** The answer is about an earlier link of this phone, so nothing was touched. */
     STALE,
 
@@ -43,6 +46,7 @@ fun Api.judge(e: Throwable): Verdict = when {
         }
     }
     e.status == 401 -> Verdict.PAUSED
+    e.inactive -> Verdict.INACTIVE
     e.status >= 500 || e.status in 300..399 || e.status == 408 || e.status == 429 -> Verdict.OUTAGE
     else -> Verdict.OTHER
 }
@@ -53,7 +57,7 @@ fun Api.judge(e: Throwable): Verdict = when {
  * revocation left something behind.
  */
 fun Verdict.settled(earlierLink: Boolean, unfinished: Boolean): Verdict = when (this) {
-    Verdict.PAUSED, Verdict.UNLINKED, Verdict.WIPE -> if (earlierLink) Verdict.STALE else if (unfinished) Verdict.PAUSED else this
+    Verdict.PAUSED, Verdict.INACTIVE, Verdict.UNLINKED, Verdict.WIPE -> if (earlierLink) Verdict.STALE else if (unfinished) Verdict.PAUSED else this
     else -> this
 }
 
@@ -107,7 +111,7 @@ class OutageClock(private val since: () -> PhoneTime?, private val store: (Phone
  * also ends every file handed to another app, through [closeFiles].
  */
 fun Verdict.pauses(clock: OutageClock, closeFiles: () -> Unit): Boolean =
-    (this == Verdict.PAUSED || (this == Verdict.OUTAGE && clock.failed())).also { if (it) closeFiles() }
+    (this == Verdict.PAUSED || this == Verdict.INACTIVE || (this == Verdict.OUTAGE && clock.failed())).also { if (it) closeFiles() }
 
 /**
  * Saves a [download] to the document the user chose. The download is finished and checked in a

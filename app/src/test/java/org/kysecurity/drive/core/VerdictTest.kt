@@ -78,7 +78,7 @@ class VerdictTest {
 
     @Test
     fun anAnswerAboutAnEarlierLinkIsNeverReportedAsAboutThisOne() {
-        val aboutThePhone = setOf(Verdict.PAUSED, Verdict.UNLINKED, Verdict.WIPE)
+        val aboutThePhone = setOf(Verdict.PAUSED, Verdict.INACTIVE, Verdict.UNLINKED, Verdict.WIPE)
         val clock = OutageClock({ null }, { error("an earlier link started an outage") }, { PhoneTime(1_000L, 7) })
         for (v in Verdict.entries) {
             for (unfinished in listOf(false, true)) {
@@ -97,6 +97,7 @@ class VerdictTest {
             401 to """{"error":"Invalid device credential"}""",
             401 to """{"error":"device_wipe_pending"}""",
             403 to """{"error":"Document access denied"}""",
+            403 to STOPPED,
             302 to "",
             401 to "<html>",
             401 to REVOKED_KEEP, // the two disagree about the wipe
@@ -126,6 +127,14 @@ class VerdictTest {
             (401 to """{"error":"device_revoked","wipe":"true"}""") to Verdict.PAUSED,
             (401 to "<html>") to Verdict.PAUSED,
             (403 to REVOKED_WIPE) to Verdict.OTHER,
+            (403 to STOPPED) to Verdict.INACTIVE,
+            (403 to """{"error":"org_not_active"}""") to Verdict.OTHER,
+            (403 to """{"error":"x","code":"admin_required"}""") to Verdict.OTHER,
+            (403 to """{"error":"x","code":["org_not_active"]}""") to Verdict.OTHER,
+            (403 to "<html>org_not_active</html>") to Verdict.OTHER,
+            (404 to STOPPED) to Verdict.OTHER,
+            (401 to STOPPED) to Verdict.PAUSED,
+            (503 to STOPPED) to Verdict.OUTAGE,
             (404 to "") to Verdict.OTHER,
             (302 to "") to Verdict.OUTAGE,
             (429 to "") to Verdict.OUTAGE,
@@ -142,12 +151,30 @@ class VerdictTest {
     }
 
     @Test
+    fun aStoppedOrganizationPausesAtOnceAndClosesOpenFiles() {
+        val clock = OutageClock({ null }, { error("the stop started an outage") }, { PhoneTime(1_000L, 7) })
+        var closed = 0
+        assertTrue(Verdict.INACTIVE.pauses(clock) { closed++ })
+        assertEquals(1, closed)
+        assertEquals(Verdict.INACTIVE, Verdict.INACTIVE.rechecked(clock) { error("asked again") })
+    }
+
+    @Test
+    fun anUploadTheStopEndsReportsIt() {
+        route("/api/drive/workspaces/w/upload-sessions", 200, """{"id":"s"}""")
+        route("/api/drive/upload-sessions/s", 403, STOPPED)
+        val e = assertThrows(ApiError::class.java) { Drive(api).upload("w", "", "a.txt", 3, null, "abc".byteInputStream()) }
+        assertEquals(Verdict.INACTIVE, api.judge(e))
+    }
+
+    @Test
     fun onlyAnAccountAnswerShowsTheServerAcceptsThePhone() {
         val cases = mapOf(
             (200 to """{"user_id":"u1","user":"ana"}""") to true,
             (200 to "<html>") to false,
             (200 to "{}") to false,
             (403 to "<html>") to false,
+            (403 to STOPPED) to false,
             (404 to "") to false,
             (503 to "") to false,
         )
@@ -352,6 +379,7 @@ class VerdictTest {
         const val SHARED = "/api/drive/shared-with-me"
         const val REVOKED_WIPE = """{"error":"device_revoked","wipe":true}"""
         const val REVOKED_KEEP = """{"error":"device_revoked","wipe":false}"""
+        private const val STOPPED = """{"error":"KyDrive is not active for your organization","code":"org_not_active"}"""
     }
 
     @Test
