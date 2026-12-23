@@ -46,8 +46,8 @@
   goes on with it, and the app says that the clean-up isn't finished (`Ending`), never "unlinked".
   Any other 401 (`device_wipe_pending` included) pauses access, unless the device route still
   accepts the phone; each load tries again. Outages
-  pause access after 24 hours, or at once if the clock was set back (`OutageClock`), and never
-  delete. `OutageClock.overdue` is asked at every read and lookup of a file open in another app and
+  pause access after 24 hours of running time, or at once if the phone restarted during one
+  (`OutageClock`: `elapsedRealtime` and the boot count, never the wall clock), and never delete. `OutageClock.overdue` is asked at every read and lookup of a file open in another app and
   whenever the screen returns, without waiting for a request to fail. Every request counts, background jobs and open files included: `failure` decides the
   pause and ends files open in other apps. Trouble on the phone itself is a `LocalError`, never
   an outage.

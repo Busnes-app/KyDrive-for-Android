@@ -79,7 +79,7 @@ class VerdictTest {
     @Test
     fun anAnswerAboutAnEarlierLinkIsNeverReportedAsAboutThisOne() {
         val aboutThePhone = setOf(Verdict.PAUSED, Verdict.UNLINKED, Verdict.WIPE)
-        val clock = OutageClock({ null }, { error("an earlier link started an outage") })
+        val clock = OutageClock({ null }, { error("an earlier link started an outage") }, { PhoneTime(1_000L, 7) })
         for (v in Verdict.entries) {
             for (unfinished in listOf(false, true)) {
                 assertEquals(if (v in aboutThePhone) Verdict.STALE else v, v.settled(earlierLink = true, unfinished = unfinished))
@@ -167,15 +167,15 @@ class VerdictTest {
 
     @Test
     fun anOutagePausesAfterADayAndAnAnswerEndsIt() {
-        var since: Long? = null
-        var now = 1_000L
+        var since: PhoneTime? = null
+        var now = PhoneTime(1_000L, 7)
         val clock = OutageClock({ since }, { since = it }, { now })
         assertFalse(clock.running)
         assertFalse(clock.failed())
         assertTrue(clock.running)
-        now += OutageClock.LIMIT_MS - 1
+        now = now.copy(elapsedMs = now.elapsedMs + OutageClock.LIMIT_MS - 1)
         assertFalse(clock.failed())
-        now += 1
+        now = now.copy(elapsedMs = now.elapsedMs + 1)
         assertTrue(clock.failed())
         clock.answered()
         assertNull(since)
@@ -183,24 +183,27 @@ class VerdictTest {
     }
 
     @Test
-    fun aClockSetBackDuringAnOutagePausesUntilTheServerAnswers() {
-        var since: Long? = null
-        var now = 1_000L
+    fun aRestartDuringAnOutagePausesUntilTheServerAnswers() {
+        var since: PhoneTime? = null
+        var now = PhoneTime(1_000L, 7)
         val clock = OutageClock({ since }, { since = it }, { now })
+        assertFalse("no outage, so a restart changes nothing", clock.overdue())
         assertFalse(clock.failed())
-        now = 500
+        // A moment later by the running clock: only the count of starts tells.
+        now = PhoneTime(2_000L, 8)
+        assertTrue(clock.overdue())
         assertTrue(clock.failed())
-        assertEquals("the start is kept", 1_000L, since)
+        assertEquals("the start is kept", PhoneTime(1_000L, 7), since)
         clock.answered()
         assertFalse(clock.running)
         assertFalse(clock.failed())
-        assertEquals(500L, since)
+        assertEquals(now, since)
     }
 
     @Test
     fun onlyAPauseEndsFilesOpenInOtherApps() {
-        var since: Long? = null
-        var now = 1_000L
+        var since: PhoneTime? = null
+        var now = PhoneTime(1_000L, 7)
         var closed = 0
         val clock = OutageClock({ since }, { since = it }, { now })
         fun pauses(v: Verdict) = v.pauses(clock) { closed++ }
@@ -210,7 +213,7 @@ class VerdictTest {
         assertEquals(0, closed)
         assertTrue(pauses(Verdict.PAUSED))
         assertEquals(1, closed)
-        now += OutageClock.LIMIT_MS
+        now = now.copy(elapsedMs = now.elapsedMs + OutageClock.LIMIT_MS)
         assertTrue(pauses(Verdict.OUTAGE))
         assertEquals(2, closed)
     }
@@ -354,29 +357,36 @@ class VerdictTest {
     @Test
     fun anOpenFileEndsWithTheOutageLimitWithoutAnyRequest() {
         val minute = 60_000L
-        for ((move, open) in listOf(OutageClock.LIMIT_MS - minute to true, OutageClock.LIMIT_MS + minute to false, -minute to false)) {
-            var since: Long? = null
-            var now = 1_000_000L
+        val start = PhoneTime(1_000_000L, 7)
+        val later = mapOf(
+            PhoneTime(start.elapsedMs + OutageClock.LIMIT_MS - minute, 7) to true,
+            PhoneTime(start.elapsedMs + OutageClock.LIMIT_MS + minute, 7) to false,
+            PhoneTime(start.elapsedMs + minute, 8) to false, // the phone restarted
+        )
+        for ((then, open) in later) {
+            var since: PhoneTime? = null
+            var now = start
             var fetched = 0
             val clock = OutageClock({ since }, { since = it }, { now })
             val reader = RangeReader(4, 4, { !clock.overdue() }) { _, n -> fetched++; ByteArray(n) }
             assertEquals(2, reader.read(0, 2, ByteArray(2)))
             assertFalse("no outage, no limit", clock.overdue())
             clock.failed()
-            now += move
-            assertEquals("after $move ms", open, runCatching { reader.read(2, 2, ByteArray(2)) }.isSuccess)
+            now = then
+            assertEquals("at $then", open, runCatching { reader.read(2, 2, ByteArray(2)) }.isSuccess)
             assertEquals("bytes already fetched need no request", 1, fetched)
-            assertEquals("looking changed the start", 1_000_000L, since)
+            assertEquals("looking changed the start", start, since)
         }
     }
 
     @Test
     fun aPhoneTheServerStillAcceptsEndsTheOutage() {
-        var since: Long? = 1_000L
-        val clock = OutageClock({ since }, { since = it }, { 2_000L })
+        val start = PhoneTime(1_000L, 7)
+        var since: PhoneTime? = start
+        val clock = OutageClock({ since }, { since = it }, { PhoneTime(2_000L, 7) })
         assertEquals(Verdict.PAUSED, Verdict.PAUSED.rechecked(clock) { false })
         for (v in Verdict.entries - Verdict.PAUSED) assertEquals(v, v.rechecked(clock) { error("asked for $v") })
-        assertEquals(1_000L, since)
+        assertEquals(start, since)
         assertEquals(Verdict.OTHER, Verdict.PAUSED.rechecked(clock) { true })
         assertNull(since)
     }
