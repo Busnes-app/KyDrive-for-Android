@@ -335,6 +335,17 @@ class EncryptedTest {
         assertThrows(Encrypted::class.java) { drive.upload(drive.plain("w1"), "", "n", size.toLong(), null, ByteArray(size).inputStream()) }
         assertEquals(1, lines.count { it.startsWith("PUT") })
         assertTrue(lines.none { it.endsWith("/complete") })
+        assertEquals("no readable piece stays there", "DELETE /api/drive/upload-sessions/s1", lines.last())
+    }
+
+    @Test
+    fun anUploadRefusedAtItsLastStepIsCancelledToo() {
+        special["POST /api/drive/upload-sessions/s1/complete"] = 409 to """{"error":"This workspace is end-to-end encrypted"}"""
+        special["DELETE"] = 503 to "" // the refusal is what the person hears, also when this fails
+        assertThrows(Encrypted::class.java) { upload() }
+        assertEquals(1, lines.count { it.endsWith("/complete") })
+        assertEquals("DELETE /api/drive/upload-sessions/s1", lines.last())
+        assertTrue(marks.has("w1"))
     }
 
     @Test

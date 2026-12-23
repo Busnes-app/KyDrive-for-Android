@@ -214,7 +214,8 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
      * Uploads a new file through a resumable session in [CHUNK] pieces. [source] yields the
      * content once, front to back; a failed chunk is resent from the server's offset, which is
      * never behind the chunk in hand. From the second request on it asks for encrypted workspaces
-     * before each piece, so at most one piece follows such a change.
+     * before each piece, so at most one piece follows such a change,
+     * and the session is cancelled.
      */
     fun upload(workspace: PlainWorkspace, parent: String, name: String, size: Long, mtime: String?, source: InputStream): FileItem = workspace.ask {
         val start = JSONObject().put("parent", parent).put("name", name).put("file", "").put("revision", 0).put("size", size)
@@ -248,6 +249,7 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
             }
         } catch (t: Throwable) {
             thrown = true
+            if (t is Encrypted) cancel(path)
             throw t
         } finally {
             // Closing the picked source is this phone's business. A failure here is a local
@@ -259,7 +261,17 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
                 if (!thrown) throw LocalError(e)
             }
         }
-        file(complete(path))
+        try {
+            workspace.ask { file(complete(path)) }
+        } catch (e: Encrypted) {
+            cancel(path)
+            throw e
+        }
+    }
+
+    /** Leaves no readable piece of an upload on the server. If this fails, it expires there. */
+    private fun cancel(session: String) {
+        runCatching { api.call("DELETE", session) }
     }
 
     /**
@@ -278,7 +290,7 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
             } catch (e: ApiError) {
                 if (e.status != 503 || wait == null || e.code !in SAVED_NOTHING) throw e
                 if (++tries == COMPLETE_TRIES) {
-                    runCatching { api.call("DELETE", session) } // if this fails, it expires on the server
+                    cancel(session)
                     throw e
                 }
                 pause(wait.coerceIn(1, 30) * 1000)
