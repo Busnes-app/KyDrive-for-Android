@@ -28,13 +28,14 @@ successfully completing the exchange does not link a phone.
 
 ## Linking again
 
-If the app says **This phone was signed out. Link it again**, show a new code on the
+If the app says **Signed out**, the server did not accept the phone. Nothing was deleted:
+tap **Try again**, or open the app again later. If it stays, show a new code on the
 same server and for the same account. A signed-out installation retains its account
 binding. Linking it directly to a different account or server is refused; first use
 [Unlink this phone](unlinking.md#unlink-from-the-phone).
 
-If the server revokes the device, the app erases its local session when it next receives
-that result. It must then link again as a new device.
+If the server revokes the device, the app asks a second time and then deletes its local
+session. It must then link again as a new device.
 
 ## After linking
 

@@ -39,7 +39,8 @@
     <string name="saving">Saving %1$s…</string>
     <string name="saved">Saved %1$s.</string>
     <string name="no_app">No app on this phone opens this kind of file.</string>
-    <string name="error_signed_out">This phone was signed out. Link it again.</string>
+    <string name="error_earlier_link">That answer was about an earlier link of this phone. Nothing changed here.</string>
+    <string name="error_signed_out">%1$s did not accept this phone, so access is paused. Nothing on it was deleted.</string>
     <string name="error_denied">You don\'t have permission to do that here.</string>
     <string name="error_gone">That is no longer there. Refresh and try again.</string>
     <string name="error_conflict">That changed on the server, or the name is taken. Refresh and try again.</string>
@@ -50,7 +51,10 @@
     <string name="link_title">Link this phone</string>
     <string name="link_body">On a computer, open %1$s and go to Settings, Phones &amp; apps, Link a phone. Then scan the code it shows.</string>
     <string name="link_signed_out_title">Signed out</string>
-    <string name="link_signed_out_body">%1$s signed this phone out. Show a new code on a computer and scan it to link again.</string>
+    <string name="link_signed_out_body">%1$s did not accept this phone. Nothing on it was deleted, and the app tries again each time you open it. If this stays, show a new code on a computer and scan it to link again.</string>
+    <string name="link_paused_title">Access is paused</string>
+    <string name="link_paused_body">%1$s has not answered for a day. Nothing on this phone was deleted, and the app tries again each time you open it.</string>
+    <string name="link_retry">Try again</string>
     <string name="link_scan">Scan the code</string>
     <string name="signin_title">Sign in to %1$s</string>
     <string name="signin_body">Sign in with your %1$s, enter a pairing code, or try the offline demo.</string>
@@ -85,17 +89,23 @@
     <string name="link_expired">That code was already used or has expired. Show a new one and scan it again.</string>
     <string name="link_other_account">This phone holds another account\'s files. Unlink it in Settings before linking a different account or server.</string>
     <string name="link_refused">%1$s refused to link this phone (error %2$d).</string>
+    <string name="error_local">This phone could not read or store the file. Check its free space and try again.</string>
+    <string name="error_save_incomplete">The saved file may be incomplete. Check the free space there and save it again.</string>
     <string name="error_unreachable">Could not reach %1$s. Check the connection and try again.</string>
     <string name="error_certificate">This phone does not trust %1$s\'s certificate.</string>
     <string name="error_pin">%1$s presented a certificate this phone was not linked to, and could not prove it is the same server. Show a new code on a computer and scan it to link again.</string>
     <string name="revoked">This phone was unlinked from %1$s, and everything it held has been erased.</string>
+    <string name="unlinked_by_server">%1$s unlinked this phone. Link it again to use it.</string>
 
     <string name="settings_account">Account</string>
     <string name="account_server">Server</string>
     <string name="account_user">Account</string>
     <string name="account_device">This phone</string>
+    <string name="removal_unfinished">%1$s unlinked this phone. Deleting its data here didn\'t finish; the app goes on with it each time you open it.</string>
+    <string name="link_wipe_unfinished">%1$s is still deleting its earlier data. Close the app, open it again and link then.</string>
     <string name="unlink">Unlink this phone</string>
     <string name="unlink_body">This removes the phone from %2$s and erases everything %1$s keeps on it.</string>
+    <string name="unlink_unfinished">Deleting everything didn\'t finish. %1$s goes on with it each time you open it. If this phone still shows on a computer under Settings, Phones &amp; apps, remove it there.</string>
     <string name="unlink_done">This phone is unlinked.</string>
     <string name="unlink_offline">This phone is unlinked, but %1$s could not be reached. Remove it under Settings, Phones &amp; apps on a computer too.</string>
 

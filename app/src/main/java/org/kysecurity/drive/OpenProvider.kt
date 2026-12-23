@@ -15,7 +15,6 @@ import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
-import org.kysecurity.drive.core.ApiError
 import org.kysecurity.drive.core.Drive
 import org.kysecurity.drive.core.FileItem
 import org.kysecurity.drive.core.RangeReader
@@ -51,12 +50,12 @@ class OpenProvider : ContentProvider() {
         val drive = Drive(o.session.api(app))
         // The generation recorded when the URI was made: a wipe at any point after that,
         // even between the lookup above and here, leaves this reader dead.
-        val range = RangeReader(o.file.size, WINDOW, { generation == o.generation && !Lock.app.isLocked() }) { off, len ->
+        val range = RangeReader(o.file.size, WINDOW, { generation == o.generation && open(app) }) { off, len ->
             try {
-                drive.range(o.file, off, len)
-            } catch (e: ApiError) {
-                // Revoked while another app reads: wipe now, as any other request would.
-                if (e.revoked) SessionStore(app).wipe()
+                drive.range(o.file, off, len).also { answered(app, o.session) }
+            } catch (e: Exception) {
+                // Revoked or paused while another app reads: act on it now, as any other request would.
+                failure(app, o.session, e)
                 throw e
             }
         }
@@ -64,7 +63,7 @@ class OpenProvider : ContentProvider() {
         return storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, Reader(o.file.size, range), handler)
     }
 
-    private fun live(uri: Uri): Opened? = if (Lock.app.isLocked()) null else opened[uri.lastPathSegment]
+    private fun live(uri: Uri): Opened? = if (open(context!!)) opened[uri.lastPathSegment] else null
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
@@ -98,7 +97,16 @@ class OpenProvider : ContentProvider() {
             return Uri.Builder().scheme("content").authority("${context.packageName}.open").appendPath(token).build()
         }
 
-        /** Unlink and revoke: no granted URI opens again, and open ones stop reading. */
+        /**
+         * Whether files may be read at all: the app is unlocked and no outage has reached its limit.
+         * Asked at every lookup and read, so bytes already fetched end with the 24 hours too.
+         */
+        private fun open(context: Context): Boolean {
+            if (Lock.app.isLocked()) return false
+            return !outageClock(context).overdue().also { if (it) forget() }
+        }
+
+        /** Unlink, revoke and pause: no granted URI opens again, and open ones stop reading. */
         fun forget() {
             generation++
             opened.clear()

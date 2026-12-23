@@ -147,6 +147,8 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
   each fuzz test's inputs in `app/src/test/resources/.../<Class>Inputs/<method>/`; `ci-fuzz`
   fuzzes with `JAZZER_FUZZ=1` for `maxDuration`. Add a finding's input there once fixed.
   `LinkUriFuzzTest` covers the QR link parser, the first untrusted input.
+- `VerdictTest` covers which server answers may delete anything, the 24-hour outage pause and
+  saves over an existing file; `SessionStoreTest` covers what each ending of a link deletes.
 - `PinnedTlsTest` runs `Api` against a local HTTPS server whose CA only the test trusts and
   proves a wrong leaf fails the handshake with nothing sent, and the rollover rules end to end.
 - `checkExportedComponents<Variant>` fails unless the merged manifest exports exactly

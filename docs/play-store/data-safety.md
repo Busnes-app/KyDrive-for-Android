@@ -4,7 +4,7 @@
 
 - **Does your app collect or share any of the required user data types?** Yes (user files and account identifiers strictly to sync with the user's Krotri account; zero sharing with third parties).
 - **Is all of the user data collected by your app encrypted in transit?** Yes (TLS with strict certificate strength floor and leaf pinning; cleartext disabled).
-- **Do you provide a way for users to request that their data is deleted?** Yes (account and data deletion via Krotri Account settings and `https://krotri.com/privacy.html`, plus immediate local wipe on Unlink or device revocation).
+- **Do you provide a way for users to request that their data is deleted?** Yes (account and data deletion via Krotri Account settings and `https://krotri.com/privacy.html`, plus immediate local wipe on Unlink or on a confirmed device revocation that asks for one).
 
 ## Data Types
 

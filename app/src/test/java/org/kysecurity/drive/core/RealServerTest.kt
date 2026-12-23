@@ -179,14 +179,18 @@ class RealServerTest {
     }
 
     @Test
-    fun aRevokedPhoneIsToldToWipe() {
+    fun aRevocationIsConfirmedAndKeepsItsWipeFlag() {
         val key = SoftwareKey()
         val linked = Api(base, key = key).redeem(LinkUri.parse(phoneLink().replace("srv=http%3A", "srv=https%3A"))!!.code, "Lost phone")
         val list = JSONArray(webText("GET", "/api/devices"))
         val device = (0 until list.length()).map { list.getJSONObject(it) }.single { it.getString("name") == "Lost phone" }
         assertEquals("android", device.getString("platform"))
         webText("DELETE", "/api/devices/${device.getString("id")}?wipe=false")
-        val e = assertThrows(ApiError::class.java) { Api(base, linked.token, key).account() }
+        val api = Api(base, linked.token, key)
+        val e = assertThrows(ApiError::class.java) { api.account() }
         assertTrue(e.revoked)
+        assertEquals(Verdict.UNLINKED, api.judge(e))
+        // And the other way round: a file route first, the device route to confirm.
+        assertEquals(Verdict.UNLINKED, api.judge(assertThrows(ApiError::class.java) { Drive(api).sharedWithMe() }))
     }
 }
