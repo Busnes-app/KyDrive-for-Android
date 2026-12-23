@@ -163,9 +163,10 @@ class Drive(private val api: Api) {
         val path = "/api/drive/upload-sessions/${seg(sid)}"
         val chunk = ByteArray(CHUNK)
         var base = 0L
-        source.use { input ->
+        var thrown = false
+        try {
             while (base < size) {
-                val len = onThisPhone { input.readUpTo(chunk, minOf(CHUNK.toLong(), size - base).toInt()) }
+                val len = onThisPhone { source.readUpTo(chunk, minOf(CHUNK.toLong(), size - base).toInt()) }
                 if (len == 0) throw TransferError("the file is shorter than its size")
                 var sent = 0
                 var fails = 0
@@ -182,6 +183,18 @@ class Drive(private val api: Api) {
                     }
                 }
                 base += len
+            }
+        } catch (t: Throwable) {
+            thrown = true
+            throw t
+        } finally {
+            // Closing the picked source is this phone's business. A failure here is a local
+            // error, never a server outage, and it must not replace an error already thrown
+            // above (the server's answer, if any, stands).
+            try {
+                source.close()
+            } catch (e: IOException) {
+                if (!thrown) throw LocalError(e)
             }
         }
         return file(api.call("POST", "$path/complete"))

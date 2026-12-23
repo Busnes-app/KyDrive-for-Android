@@ -99,7 +99,8 @@ There is no sign-in-on-the-phone path. Linking needs the web app open on a secon
   These are not secrets.
 - **Identity check.** After linking, `GET /api/drive/device` must return the same
   `user_id`. Re-linking to a different account is refused, as the desktop does.
-- **Plain 401** (an expired token, or a server fault): show "Signed out", keep the link and
+- **Plain 401** (an expired token, or a server fault): unless `GET /api/drive/device` still
+  accepts the phone, show "Signed out", keep the link and
   the encrypted cache, and try again on each load, until the user relinks or unlinks.
 - **`device_revoked`** (owner, 2026-12-22): ask a second route first. Confirmed with
   `wipe: true`, wipe (section 3). Confirmed with `wipe: false`, end the link and keep every

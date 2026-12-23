@@ -136,9 +136,13 @@ class SessionStore internal constructor(
         if (wipe) return wipe()
         cached = null
         closeFiles()
-        check(file.delete()) { "could not delete the session" }
-        keys.delete(ALIAS)
+        // The signing key goes first: if that fails, everything is still there and the next request
+        // finds the revocation again. If the file then stays, requests are unsigned and get a plain
+        // 401, so access stays paused until the user links again or unlinks. A sealing key left
+        // without a file is harmless: the next link reuses or replaces it.
         if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
+        check(file.delete()) { "could not delete the session" }
+        runCatching { keys.delete(ALIAS) }
     }
 
     /**

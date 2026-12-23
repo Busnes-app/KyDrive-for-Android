@@ -83,9 +83,18 @@ fun Verdict.pauses(clock: OutageClock, closeFiles: () -> Unit): Boolean =
  * app can't tell one the picker just made from one that was already there.
  *
  * The temporary file loses its name before anything is written to it, so it is gone however this
- * ends, a killed process included. Throws [IncompleteSave] when only the last copy failed.
+ * ends, a killed process included. [onServerAnswered] runs once the download is complete, before
+ * the local copy, so a copy that ends late cannot clear a newer outage. When [documentSize] reports
+ * a size, the document is checked against the temporary file afterwards. Throws [IncompleteSave]
+ * when only the last copy failed, or when the document ends up a different size than the download.
  */
-fun saveTo(dir: File, open: () -> OutputStream, download: (OutputStream) -> Unit) {
+fun saveTo(
+    dir: File,
+    open: () -> OutputStream,
+    documentSize: () -> Long? = { null },
+    onServerAnswered: () -> Unit = {},
+    download: (OutputStream) -> Unit,
+) {
     val temp = onThisPhone {
         val name = File.createTempFile("save", null, dir)
         try {
@@ -99,12 +108,20 @@ fun saveTo(dir: File, open: () -> OutputStream, download: (OutputStream) -> Unit
             override fun write(b: Int) = onThisPhone { it.write(b) }
             override fun write(b: ByteArray, off: Int, len: Int) = onThisPhone { it.write(b, off, len) }
         })
+        onServerAnswered()
+        val expected = onThisPhone { it.length() }
         onThisPhone { it.seek(0) }
         val out = onThisPhone(open)
         try {
             out.use { o -> FileInputStream(it.fd).copyTo(o) }
         } catch (e: IOException) {
             throw IncompleteSave(e)
+        }
+        // A provider may ignore the "t" in "wt" and keep the end of a longer old document, or drop
+        // bytes without an error. Without a reported size there is nothing to compare.
+        val reported = documentSize()
+        if (reported != null && reported != expected) {
+            throw IncompleteSave(IOException("the document has $reported bytes instead of $expected"))
         }
     }
 }

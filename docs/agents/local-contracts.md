@@ -38,19 +38,24 @@
   2026-12-22). `Api.judge` (`core/Verdict.kt`) decides: `device_revoked` with a boolean `wipe`
   counts only when a second route (`GET /api/drive/device`, or `GET /api/drive/workspaces` when
   the device route answered first) says the same. `wipe: true` erases everything
-  (`SessionStore.wipe`); `wipe: false` deletes only the session, its key and its signing key.
-  Any other 401 (`device_wipe_pending` included) pauses access; each load tries again. Outages
+  (`SessionStore.wipe`); `wipe: false` deletes only the signing key, the session and its key, in
+  that order. A signing key that can't be deleted leaves the link whole, so the next request finds
+  the revocation again; a session file that can't be deleted leaves access paused.
+  Any other 401 (`device_wipe_pending` included) pauses access, unless the device route still
+  accepts the phone; each load tries again. Outages
   pause access after 24 hours, or at once if the clock was set back (`OutageClock`), and never
   delete. Every request counts, background jobs and open files included: `failure` decides the
   pause and ends files open in other apps. Trouble on the phone itself is a `LocalError`, never
   an outage.
   Only a success ends a pause or an outage: after a 403 or 404 the app asks the device route first.
+  It counts from when the server's answer is complete, not from the end of a save's local copy.
 - Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token,
   with a marker that resumes a wipe after a crash. A session that cannot be read is kept;
   only a new link may replace its key.
 - A save downloads and checks the file in an unnamed temporary file first, and only then replaces
   the document the user chose (`saveTo`). A failed download changes nothing there, and a save never
-  deletes a document: the app can't tell a new one from one that already existed.
+  deletes a document: the app can't tell a new one from one that already existed. When the provider
+  reports the document's size and it differs from the download, the save is reported as incomplete.
 - TLS only, against system CAs only. Never cleartext, never user-installed CAs, with no
   option to enable either (owner, 2026-11-15). Refuse redirects.
   Explicit `-PscreenshotCa` debug builds can also trust the per-run screenshot server CA

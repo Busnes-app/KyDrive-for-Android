@@ -1,6 +1,7 @@
 package org.kysecurity.drive
 
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -429,6 +430,7 @@ class MainActivity : SecureActivity() {
             Work.run(app, s, getString(R.string.uploaded, name)) {
                 val input = onThisPhone { resolver.openInputStream(uri) ?: throw IOException("the picker's file is gone") }
                 Drive(s.api(app)).upload(ws.id, p.folder, name, size, null, input)
+                answered(app, s) // the upload's last call returned: the server's answer is complete
             }
         }
     }
@@ -452,9 +454,19 @@ class MainActivity : SecureActivity() {
             saveTo(
                 app.cacheDir,
                 open = { resolver.openOutputStream(uri, "wt") ?: throw IOException("the chosen place cannot be written") },
+                documentSize = { documentLength(resolver, uri) },
+                onServerAnswered = { answered(app, s) }, // the download finished: the server's answer is complete
             ) { Drive(s.api(app)).download(f, it) }
         }
     }
+
+    /** The chosen document's current byte length, when the provider reports one; null otherwise. */
+    private fun documentLength(resolver: ContentResolver, uri: Uri): Long? =
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+                if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+            }
+        }.getOrNull()
 
     private suspend fun failed(s: Session, e: Throwable) {
         val (failure, stored) = withContext(Dispatchers.IO) { failure(this@MainActivity, s, e) to store.load() }

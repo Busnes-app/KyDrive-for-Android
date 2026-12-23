@@ -7,6 +7,7 @@
   removes only the link and its keys. Any other refusal, or 24 hours without an answer, pauses
   access and offers **Try again**. A session the phone cannot read for a moment is kept.
 - Saving over an existing file no longer empties or deletes it when the server refuses the download.
+  A saved file whose size does not match the download is reported as possibly incomplete.
 
 - Krotri (Play) builds show "Krotri, built on Ky Technologies." as the operator line in the
   sign-in footer and About (was "Krotri is operated by busnes.app LLC. Built on Ky Technologies.").

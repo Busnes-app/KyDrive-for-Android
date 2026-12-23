@@ -32,10 +32,14 @@ object Work {
     /** Set by the screen showing a folder while it is resumed; called on the main thread. */
     var changed: (() -> Unit)? = null
 
+    /** Runs [block], which calls [answered] itself, and reports [done] or what went wrong. */
     fun run(context: Context, session: Session, done: String, block: () -> Unit) {
         val app = context.applicationContext
         scope.launch {
-            val text = runCatching(block).fold({ answered(app, session); done }, { failure(app, session, it).text })
+            // The block marks the outage answered itself, at the point the server's answer is
+            // complete (an upload's last call, a save's download). The local copy of a save can
+            // finish much later and must not clear a newer outage.
+            val text = runCatching(block).fold({ done }, { failure(app, session, it).text })
             withContext(Dispatchers.Main) {
                 Toast.makeText(app, text, Toast.LENGTH_LONG).show()
                 changed?.invoke()
@@ -75,11 +79,19 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         // Keystore trouble here must not end the job: a wipe resumes from its marker.
         runCatching { SessionStore(context).revoke(session.token, verdict == Verdict.WIPE) }
     }
-    val pauses = current(context, session) && verdict.pauses(outageClock(context), OpenProvider::forget)
+    val mine = current(context, session)
+    // A plain 401 can come from a session-only route while the device itself is still accepted.
+    // Ask the device route once before pausing and ending files open in other apps; if the phone
+    // is accepted, only this request was refused.
+    val plain401 = e is ApiError && e.status == 401 && !e.revoked
+    val stillAccepted = verdict == Verdict.PAUSED && plain401 && mine &&
+        runCatching { session.api(context).accepted() }.getOrDefault(false)
+    val shown = if (stillAccepted) Verdict.OTHER else verdict
+    val pauses = mine && shown.pauses(outageClock(context), OpenProvider::forget)
     val text = when {
-        verdict == Verdict.WIPE -> context.branded(R.string.revoked)
-        verdict == Verdict.UNLINKED -> context.getString(R.string.unlinked_by_server, session.host)
-        verdict == Verdict.PAUSED -> context.getString(R.string.error_signed_out, session.host)
+        shown == Verdict.WIPE -> context.branded(R.string.revoked)
+        shown == Verdict.UNLINKED -> context.getString(R.string.unlinked_by_server, session.host)
+        shown == Verdict.PAUSED -> context.getString(R.string.error_signed_out, session.host)
         e is ApiError && e.status == 403 -> context.getString(R.string.error_denied)
         e is ApiError && e.status == 404 -> context.getString(R.string.error_gone)
         e is ApiError && e.status == 409 -> context.getString(R.string.error_conflict)
@@ -92,7 +104,7 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         e is TransferError -> context.getString(R.string.error_transfer)
         else -> context.getString(R.string.error_unreachable, session.host)
     }
-    return Failure(verdict, pauses, text)
+    return Failure(shown, pauses, text)
 }
 
 /** The outage clock, kept across launches. Its start time is not a secret. */

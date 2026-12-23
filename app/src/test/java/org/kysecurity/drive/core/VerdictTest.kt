@@ -190,6 +190,43 @@ class VerdictTest {
         assertThrows(LocalError::class.java) { Drive(api).upload("w", "", "a.txt", 3, null, gone) }
     }
 
+    @Test
+    fun aFailureClosingTheUploadsSourceIsALocalError() {
+        route("/api/drive/workspaces/w/upload-sessions", 200, """{"id":"s"}""")
+        route("/api/drive/upload-sessions/s/complete", 200, """{"id":"f","workspace":"w","parent":"","name":"a.txt","revision":1,"size":3,"digest":"","modified":""}""")
+        route("/api/drive/upload-sessions/s", 200, "{}")
+        // Every chunk is accepted; only closing the picked source fails. That is this phone's
+        // trouble, so it surfaces as a local error, never a server outage.
+        val closeFails = object : java.io.InputStream() {
+            private val data = "abc".toByteArray()
+            private var pos = 0
+            override fun read(): Int = if (pos < data.size) (data[pos++].toInt() and 0xff) else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (pos >= data.size) return -1
+                val n = minOf(len, data.size - pos)
+                System.arraycopy(data, pos, b, off, n)
+                pos += n
+                return n
+            }
+            override fun close() = throw IOException("card removed on close")
+        }
+        assertThrows(LocalError::class.java) { Drive(api).upload("w", "", "a.txt", 3, null, closeFails) }
+    }
+
+    @Test
+    fun aServerErrorIsNotMaskedByACloseFailure() {
+        route("/api/drive/workspaces/w/upload-sessions", 200, """{"id":"s"}""")
+        route("/api/drive/upload-sessions/s", 403, """{"error":"denied"}""")
+        // The server refuses the chunk; a later close failure must not hide that answer.
+        val closeFails = object : java.io.InputStream() {
+            override fun read(): Int = 0x61
+            override fun read(b: ByteArray, off: Int, len: Int): Int { b[off] = 0x61; return 1 }
+            override fun close() = throw IOException("card removed on close")
+        }
+        val e = assertThrows(ApiError::class.java) { Drive(api).upload("w", "", "a.txt", 3, null, closeFails) }
+        assertEquals(403, e.status)
+    }
+
     /** The chosen document, which held [before], after a save of [download]. No temporary file may stay. */
     private fun saved(before: String, download: (java.io.OutputStream) -> Unit): String {
         val dir = createTempDirectory().toFile()
@@ -224,6 +261,37 @@ class VerdictTest {
         assertEquals("", saved("mine") { })
         val big = "0123456789".repeat(100_000)
         assertEquals(big, saved("mine") { it.write(big.toByteArray()) })
+    }
+
+    @Test
+    fun aDocumentOfAnotherSizeIsReported() {
+        val dir = createTempDirectory().toFile()
+        // A provider that overwrites without truncating keeps the end of the old document.
+        val doc = java.io.File(dir, "doc").apply { writeText("mine, and longer") }
+        assertThrows(IncompleteSave::class.java) {
+            saveTo(dir, { java.io.RandomAccessFile(doc, "rw").let { java.io.FileOutputStream(it.fd) } }, documentSize = doc::length) { it.write("new".toByteArray()) }
+        }
+        assertEquals("newe, and longer", doc.readText())
+        doc.delete()
+        // A matching size, and a provider that reports none, both save cleanly.
+        saveTo(dir, { ByteArrayOutputStream() }, documentSize = { 3L }) { it.write("new".toByteArray()) }
+        saveTo(dir, { ByteArrayOutputStream() }, documentSize = { null }) { it.write("new".toByteArray()) }
+        assertEquals(0, dir.list()?.size)
+        dir.delete()
+    }
+
+    @Test
+    fun theServerAnswerIsMarkedBeforeTheLocalCopy() {
+        val dir = createTempDirectory().toFile()
+        val order = mutableListOf<String>()
+        saveTo(
+            dir,
+            open = { order += "open"; ByteArrayOutputStream() },
+            onServerAnswered = { order += "answered" },
+        ) { order += "download"; it.write("x".toByteArray()) }
+        assertEquals(listOf("download", "answered", "open"), order)
+        assertEquals(0, dir.list()?.size)
+        dir.delete()
     }
 
     @Test
