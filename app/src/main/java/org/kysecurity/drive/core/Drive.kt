@@ -201,10 +201,10 @@ class Drive(private val api: Api, private val pause: (Long) -> Unit = { Thread.s
     }
 
     /**
-     * Saves a fully sent upload. A 503 with `Retry-After` is KyDrive saying that it saved nothing
-     * and still holds the bytes, so only this step is sent again, after the wait it names. After
-     * the last such answer it cancels [session], which nothing would use again. After any other
-     * failure it leaves [session] alone: the file may be saved, or still being saved.
+     * Saves a fully sent upload. After KyDrive's own 503 ([SAVED_NOTHING]) only this step is sent
+     * again, after the wait it names. After the last such answer it cancels [session], which
+     * nothing would use again. After any other failure it leaves [session] alone: the file may be
+     * saved, or still being saved.
      */
     private fun complete(session: String): JSONObject {
         var tries = 0
@@ -214,7 +214,7 @@ class Drive(private val api: Api, private val pause: (Long) -> Unit = { Thread.s
             try {
                 return with(api) { conn.answer { Api.parse(it) } }
             } catch (e: ApiError) {
-                if (e.status != 503 || wait == null) throw e
+                if (e.status != 503 || wait == null || e.code !in SAVED_NOTHING) throw e
                 if (++tries == COMPLETE_TRIES) {
                     runCatching { api.call("DELETE", session) } // if this fails, it expires on the server
                     throw e
@@ -227,6 +227,17 @@ class Drive(private val api: Api, private val pause: (Long) -> Unit = { Thread.s
     companion object {
         const val CHUNK = 8 shl 20
         private const val COMPLETE_TRIES = 5
+
+        /**
+         * The texts of KyDrive's own 503 to a completion: it saved nothing and still holds the
+         * bytes. Two of them come without a code. Whoever answers for it (a proxy in front) does
+         * not know that, whatever its page or its `Retry-After` says.
+         */
+        private val SAVED_NOTHING = setOf(
+            "KyDrive is temporarily unavailable; try again",
+            "Server busy completing uploads; retry",
+            "Storage grant is being refreshed; try again shortly",
+        )
 
         /** The server's ValidName: 1–255 UTF-8 bytes, untrimmed, not . or .., no slashes or control or format characters. */
         fun validName(name: String): Boolean {

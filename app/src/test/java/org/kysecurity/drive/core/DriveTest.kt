@@ -24,8 +24,10 @@ class DriveTest {
         assertTrue(Drive.validName("Résumé 2026 (final).pdf"))
     }
 
-    /** Uploads five bytes; the completion answers [answers] in turn (status to Retry-After), then 201. */
-    private fun upload(vararg answers: Pair<Int, String?>): FileItem {
+    private val busy = """{"error":"Server busy completing uploads; retry"}"""
+
+    /** Uploads five bytes; the completion answers [answers] in turn (status to Retry-After) with [bodies], the last for the rest, then 201. */
+    private fun upload(vararg answers: Pair<Int, String?>, bodies: List<String> = listOf(busy)): FileItem {
         val left = answers.toMutableList()
         server.createContext("/api/drive/") { ex ->
             ex.requestBody.readBytes()
@@ -37,7 +39,7 @@ class DriveTest {
                 "DELETE s1" -> 500 to "" // changes nothing: the busy answer is the one reported
                 else -> left.removeFirstOrNull()?.let { (status, retry) ->
                     retry?.let { ex.responseHeaders.add("Retry-After", it) }
-                    status to """{"error":"busy"}"""
+                    status to bodies.getOrElse(answers.size - left.size - 1) { bodies.last() }
                 } ?: (201 to """{"id":"f1","workspace":"w","name":"a.txt","revision":1,"size":5}""")
             }
             val bytes = body.toByteArray()
@@ -50,7 +52,12 @@ class DriveTest {
 
     @Test
     fun aBusyServerIsAskedToSaveAgainWithoutSendingTheFileAgain() {
-        assertEquals("f1", upload(503 to "7", 503 to "0", 503 to "3600").id)
+        val reasons = listOf(
+            busy,
+            """{"error":"KyDrive is temporarily unavailable; try again","code":"unavailable"}""",
+            """{"error":"Storage grant is being refreshed; try again shortly"}""",
+        )
+        assertEquals("f1", upload(503 to "7", 503 to "0", 503 to "3600", bodies = reasons).id)
         assertEquals(listOf("POST upload-sessions", "PUT s1") + List(4) { "POST complete" }, seen)
         assertEquals(listOf(7_000L, 1_000L, 30_000L), waits)
     }
@@ -65,7 +72,7 @@ class DriveTest {
 
     @Test
     fun onlyTheServersOwnBusyAnswerIsTriedAgain() {
-        // A proxy's page names no wait, and after any other answer the file may have been saved.
+        // After any other answer the file may have been saved.
         for (answer in listOf(503 to null, 503 to "Wed, 23 Dec 2026 00:00:00 GMT", 502 to "5", 409 to "5", 500 to "5")) {
             runCatching { server.removeContext("/api/drive/") }
             seen.clear()
@@ -74,5 +81,19 @@ class DriveTest {
             assertEquals(listOf("POST upload-sessions", "PUT s1", "POST complete"), seen)
         }
         assertTrue(waits.isEmpty())
+    }
+
+    /** A proxy in front can answer so after the file was saved: nothing is sent again or cancelled. */
+    @Test
+    fun aProxysBusyPageIsNotTheServersAnswer() {
+        for (page in listOf("<html><h1>503 Service Unavailable</h1></html>", """{"code":"unavailable","message":"no healthy upstream"}""", "")) {
+            for (before in 0..4 step 4) {
+                runCatching { server.removeContext("/api/drive/") }
+                seen.clear()
+                val e = assertThrows(ApiError::class.java) { upload(*Array(9) { 503 to "5" }, bodies = List(before) { busy } + page) }
+                assertEquals(503, e.status)
+                assertEquals(listOf("POST upload-sessions", "PUT s1") + List(before + 1) { "POST complete" }, seen)
+            }
+        }
     }
 }
