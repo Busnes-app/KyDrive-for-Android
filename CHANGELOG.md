@@ -2,6 +2,10 @@
 
 ## 0.1.2 — pending
 
+- An upload no longer fails when the server is busy for a moment while saving it. The app waits as
+  long as the server asks and tries that last step again, up to five times, without sending the file
+  again.
+
 - Krotri (Play) builds show "Krotri, built on Ky Technologies." as the operator line in the
   sign-in footer and About (was "Krotri is operated by busnes.app LLC. Built on Ky Technologies.").
   Krotri is a registered d/b/a; ky-ui 0.19.1. F-Droid and GitHub builds are unchanged.
