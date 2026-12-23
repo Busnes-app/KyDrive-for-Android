@@ -328,6 +328,16 @@ class EncryptedTest {
     }
 
     @Test
+    fun anUploadUnderWayAsksAgainBeforeEachFurtherPiece() {
+        // Nothing refuses a piece here: only the question between two pieces can stop the upload.
+        val size = 2 * Drive.CHUNK + 3
+        onRequest = { if (it.startsWith("PUT")) vault = "v1" }
+        assertThrows(Encrypted::class.java) { drive.upload(drive.plain("w1"), "", "n", size.toLong(), null, ByteArray(size).inputStream()) }
+        assertEquals(1, lines.count { it.startsWith("PUT") })
+        assertTrue(lines.none { it.endsWith("/complete") })
+    }
+
+    @Test
     fun anItemOfAnotherWorkspaceIsNotTakenAlong() {
         val other = drive.plain("w2")
         vault = "v1"

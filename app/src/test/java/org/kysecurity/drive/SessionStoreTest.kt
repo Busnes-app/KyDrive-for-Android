@@ -11,6 +11,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.LocalError
 import org.kysecurity.drive.core.Marks
 import java.io.File
@@ -316,12 +317,38 @@ class SessionStoreTest {
         val (first, second, sum) = whole.lines()
         for (damaged in listOf("", "\n", first, "$first\n$second", "$first\n$sum", "$second\n$sum", sum, whole.dropLast(1), whole.replaceFirstChar { if (it == '0') '1' else '0' })) {
             file.writeText(damaged)
-            assertThrows(damaged, LocalError::class.java) { store.marks(session).has("w1") }
-            assertThrows(damaged, LocalError::class.java) { store.marks(session).add("w3") }
+            assertThrows(damaged, DamagedMarks::class.java) { store.marks(session).has("w1") }
+            assertThrows(damaged, DamagedMarks::class.java) { store.marks(session).add("w3") }
             assertEquals("not written over", damaged, file.readText())
         }
         file.writeText(whole)
         assertTrue(store.marks(session).has("w1") && store.marks(session).has("w2"))
+    }
+
+    /** The app or the phone stopped after writing the new list and before it took the old one's place. */
+    @Test
+    fun anInterruptedWriteOfTheMarksIsFinishedOrStopsTheCaller() {
+        val list = File(sealed.parentFile, "encrypted")
+        val next = File(sealed.parentFile, "encrypted.tmp")
+        for (before in listOf(emptyList(), listOf("w1"))) {
+            list.delete()
+            for (id in before + "w2") store.marks(session).add(id)
+            val whole = list.readText()
+            list.delete()
+            for (id in before) store.marks(session).add(id)
+            val old = if (list.exists()) list.readText() else null
+
+            for (part in listOf("", whole.take(10), whole.dropLast(1))) {
+                next.writeText(part)
+                assertThrows(DamagedMarks::class.java) { store.marks(session).has("w2") }
+                assertThrows(DamagedMarks::class.java) { store.marks(session).add("w3") }
+                assertEquals(old, if (list.exists()) list.readText() else null)
+            }
+            next.writeText(whole)
+            assertTrue((before + "w2").all { store.marks(session).has(it) })
+            assertFalse(next.exists())
+            assertEquals(whole, list.readText())
+        }
     }
 
     @Test

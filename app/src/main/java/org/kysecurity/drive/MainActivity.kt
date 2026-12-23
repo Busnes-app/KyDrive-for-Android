@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kysecurity.drive.core.ApiError
 import org.kysecurity.drive.core.Drive
+import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.Encrypted
 import org.kysecurity.drive.core.FileItem
 import org.kysecurity.drive.core.Folder
@@ -55,8 +56,8 @@ class MainActivity : SecureActivity() {
     /** Why access is paused, or null. A paused phone keeps its link and tries again on every load. */
     private var paused: Verdict? = null
     private var linking = false
-    /** Why the place on screen shows no files although the server answered, or null. */
-    private var encrypted: Encrypted? = null
+    /** Why the place on screen shows no files although the server answered: [Encrypted], [DamagedMarks] or null. */
+    private var blocked: Exception? = null
 
     /**
      * A folder on screen. [workspace] is null for the Shared root; [direct] lists through the
@@ -100,7 +101,9 @@ class MainActivity : SecureActivity() {
         setContentView(R.layout.activity_main)
         store = SessionStore(this)
         onBackPressedDispatcher.addCallback(this, back)
-        findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        for (id in listOf(R.id.settings, R.id.open_settings)) {
+            findViewById<View>(id).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        }
         findViewById<View>(R.id.signin_account).setOnClickListener { openHostedAccountSignIn() }
         findViewById<View>(R.id.enter_code).setOnClickListener { showEnterCodeDialog() }
         findViewById<View>(R.id.scan).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
@@ -122,7 +125,7 @@ class MainActivity : SecureActivity() {
         if (BuildConfig.ALLOW_SCREENSHOTS && savedInstanceState == null) intent.getStringExtra("screenshot_link")?.let(::scanned)
         findViewById<NavigationBarView>(R.id.nav).setOnItemSelectedListener {
             tab = it.itemId
-            encrypted = null
+            blocked = null
             render()
             load()
             true
@@ -165,7 +168,7 @@ class MainActivity : SecureActivity() {
     private var keyAsked = false
 
     /** A load the server answered: its [place], and the [rows] or why there are none. */
-    private class Loaded(val place: Place?, val rows: List<Row>, val encrypted: Encrypted?)
+    private class Loaded(val place: Place?, val rows: List<Row>, val blocked: Exception?)
 
     private fun backend(s: Session?, demo: Boolean): DriveBackend =
         if (demo) DemoMode.backend() ?: throw IOException("demo ended") else RealDriveBackend(checkNotNull(s).drive(this))
@@ -190,6 +193,8 @@ class MainActivity : SecureActivity() {
                         Loaded(at, fetch(d, at), null)
                     } catch (e: Encrypted) {
                         Loaded(p, emptyList(), e)
+                    } catch (e: DamagedMarks) {
+                        Loaded(p, emptyList(), e)
                     }
                 }
             }
@@ -198,7 +203,7 @@ class MainActivity : SecureActivity() {
             result.onSuccess { loaded ->
                 paused = null
                 outageClock(this@MainActivity).answered()
-                encrypted = loaded.encrypted
+                blocked = loaded.blocked
                 if (place == null && loaded.place != null) stack += if (forTab == R.id.nav_files) loaded.place else loaded.place.copy(title = getString(R.string.nav_shared))
                 adapter.rows = loaded.rows
                 render()
@@ -236,7 +241,7 @@ class MainActivity : SecureActivity() {
 
     private fun enter(p: Place) {
         stack += p
-        encrypted = null
+        blocked = null
         adapter.rows = emptyList()
         render()
         load()
@@ -245,7 +250,7 @@ class MainActivity : SecureActivity() {
     private fun up() {
         if (stack.size < 2) return
         stack.removeAt(stack.lastIndex)
-        encrypted = null
+        blocked = null
         adapter.rows = emptyList()
         render()
         load()
@@ -498,7 +503,7 @@ class MainActivity : SecureActivity() {
         }
         render()
         snack(failure.text)
-        if (e is Encrypted) load() // the screen says it too
+        if (e is Encrypted || e is DamagedMarks) load() // the screen says it too
     }
 
     /**
@@ -510,7 +515,7 @@ class MainActivity : SecureActivity() {
         demoActive = demo && next == null
         paused = null
         stacks.clear()
-        encrypted = null
+        blocked = null
         loadJob?.cancel()
         adapter.rows = emptyList()
         saving = null
@@ -690,7 +695,7 @@ class MainActivity : SecureActivity() {
         // A stopped organization stops a new link too, so only trying again is offered.
         val canLink = !linked && !busy && paused != Verdict.INACTIVE
         val p = stack.lastOrNull()
-        val notice = (encrypted ?: if (p?.workspace?.encrypted == true) Encrypted(server = false) else null)?.takeIf { linked }
+        val notice = (blocked ?: if (p?.workspace?.encrypted == true) Encrypted(server = false) else null)?.takeIf { linked }
         fun View.shown(on: Boolean) { visibility = if (on) View.VISIBLE else View.GONE }
         findViewById<View>(R.id.link).shown(!linked)
         findViewById<View>(R.id.nav).shown(linked)
@@ -722,7 +727,9 @@ class MainActivity : SecureActivity() {
             },
         )
         findViewById<View>(R.id.encrypted).shown(notice != null)
-        if (notice != null) findViewById<TextView>(R.id.encrypted_text).text = encryptedText(notice)
+        if (notice != null) findViewById<TextView>(R.id.encrypted_text).text = if (notice is Encrypted) encryptedText(notice) else getString(R.string.marks_damaged)
+        findViewById<View>(R.id.open_browser).shown(notice is Encrypted)
+        findViewById<View>(R.id.open_settings).shown(notice is DamagedMarks)
         findViewById<TextView>(R.id.link_title).text = when {
             paused == Verdict.OUTAGE -> getString(R.string.link_paused_title)
             paused == Verdict.INACTIVE -> getString(R.string.link_org_inactive_title)

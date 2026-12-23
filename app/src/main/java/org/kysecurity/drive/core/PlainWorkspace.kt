@@ -1,5 +1,7 @@
 package org.kysecurity.drive.core
 
+import java.io.IOException
+
 /** What this phone has seen as encrypted on one server: a workspace by its ID, or [SERVER]. */
 interface Marks {
     fun has(id: String): Boolean
@@ -25,6 +27,9 @@ class MemoryMarks : Marks {
  * Not an [java.io.IOException]: it says nothing about the connection and trying again changes nothing.
  */
 class Encrypted(val server: Boolean) : RuntimeException(if (server) "the server stores only encrypted files" else "the workspace is encrypted")
+
+/** The kept [Marks] are damaged, so nothing says what is encrypted. Only a new link helps; the server has lost nothing. */
+class DamagedMarks : LocalError(IOException("the list of what is encrypted is damaged"))
 
 /** Throws [Encrypted] when [id], or the whole server, is marked. */
 fun Marks.refuse(id: String) {

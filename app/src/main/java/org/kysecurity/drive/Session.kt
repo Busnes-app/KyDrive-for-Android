@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import org.json.JSONObject
+import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.Drive
 import org.kysecurity.drive.core.Marks
 import org.kysecurity.drive.core.PinStore
@@ -112,6 +113,7 @@ class SessionStore internal constructor(
      * the [digest] of the others, so a damaged file stops the caller instead of losing marks.
      */
     private val encrypted = File(dir, "encrypted")
+    private val encryptedNext = File(dir, "encrypted.tmp")
 
     fun load(): Session? = synchronized(LOCK) { read() }
 
@@ -189,12 +191,23 @@ class SessionStore internal constructor(
      */
     fun marks(s: Session): Marks = object : Marks {
         private fun line(id: String) = digest("${s.origin}\n$id")
-        private fun seen(): List<String> = onThisPhone {
-            if (!encrypted.exists()) return@onThisPhone emptyList()
-            val lines = encrypted.readLines()
+        /** A new list that was being written when the app or the phone stopped counts, and is put in place. */
+        private fun seen(): List<String> = when {
+            encryptedNext.exists() -> read(encryptedNext).also { onThisPhone(::replace) }
+            encrypted.exists() -> read(encrypted)
+            else -> emptyList()
+        }
+
+        private fun read(list: File): List<String> {
+            val lines = onThisPhone { list.readLines() }
             val marks = lines.dropLast(1)
-            if (marks.isEmpty() || lines.last() != digest(marks.joinToString("\n"))) throw IOException("the list of what is encrypted is damaged")
-            marks
+            if (marks.isEmpty() || lines.last() != digest(marks.joinToString("\n"))) throw DamagedMarks()
+            return marks
+        }
+
+        private fun replace() {
+            if (!encryptedNext.renameTo(encrypted)) throw IOException("could not store what is encrypted")
+            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) } // a power cut must not undo the rename
         }
 
         override fun has(id: String): Boolean = synchronized(LOCK) {
@@ -204,16 +217,19 @@ class SessionStore internal constructor(
         override fun add(id: String): Unit = synchronized(LOCK) {
             val seen = seen()
             if (line(id) in seen) return
-            if (read()?.token != s.token) throw IOException("the session has ended")
+            if (this@SessionStore.read()?.token != s.token) throw IOException("the session has ended")
+            val marks = (seen + line(id)).joinToString("\n")
             onThisPhone {
-                val tmp = File(dir, "encrypted.tmp")
-                val marks = (seen + line(id)).joinToString("\n")
-                tmp.outputStream().use {
-                    it.write("$marks\n${digest(marks)}".toByteArray())
-                    it.fd.sync() // a power cut must not leave an empty file behind the rename
+                try {
+                    encryptedNext.outputStream().use {
+                        it.write("$marks\n${digest(marks)}".toByteArray())
+                        it.fd.sync() // a power cut must not leave an empty file behind the rename
+                    }
+                } catch (e: IOException) {
+                    encryptedNext.delete() // a full disk must not look like a damaged list
+                    throw e
                 }
-                if (!tmp.renameTo(encrypted)) throw IOException("could not store what is encrypted")
-                FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) } // nor lose the rename
+                replace()
             }
         }
     }

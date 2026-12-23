@@ -31,7 +31,7 @@
         android:textColor="?attr/colorOnSurfaceVariant"
         android:visibility="gone" />
 
-    <!-- Shown instead of the files of an encrypted workspace or server. -->
+    <!-- Shown instead of the files of an encrypted workspace or server, or while the list of them is damaged. -->
     <ScrollView
         android:id="@+id/encrypted"
         android:layout_width="match_parent"
@@ -62,6 +62,14 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
                 android:text="@string/open_browser" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/open_settings"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="@string/open_settings"
+                android:visibility="gone" />
         </LinearLayout>
     </ScrollView>
 

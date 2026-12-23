@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import org.kysecurity.drive.core.ApiError
 import org.kysecurity.drive.core.Encrypted
 import org.kysecurity.drive.core.IncompleteSave
+import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.LocalError
 import org.kysecurity.drive.core.OutageClock
 import org.kysecurity.drive.core.PhoneTime
@@ -121,6 +122,7 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         e.isPinMismatch() -> context.getString(R.string.error_pin, session.host)
         e is SSLException -> context.getString(R.string.error_certificate, session.host)
         e is IncompleteSave -> context.getString(R.string.error_save_incomplete)
+        e is DamagedMarks -> context.getString(R.string.error_marks_damaged)
         e is LocalError -> context.getString(R.string.error_local)
         e is TransferError -> context.getString(R.string.error_transfer)
         else -> context.getString(R.string.error_unreachable, session.host)

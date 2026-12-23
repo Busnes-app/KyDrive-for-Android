@@ -71,7 +71,8 @@ from the settings, changes nothing; no answer from the settings is a failed requ
 The workspace list leaves out the workspace of a direct share. Then `GET /api/drive/shared-with-me`
 must name it, which costs one more question: a workspace with a file or folder in it cannot become
 encrypted. An ID in neither list is a `404`. Between the last answer and the request an empty
-workspace can still become encrypted; the server refuses that one request with its `409`.
+workspace can still become encrypted, so one request may follow the change. A long upload reads the
+workspace list again before each further piece.
 
 Names from the server are display values, not local paths. API JSON responses are
 bounded; malformed JSON becomes an I/O failure. Non-success replies expose a status,

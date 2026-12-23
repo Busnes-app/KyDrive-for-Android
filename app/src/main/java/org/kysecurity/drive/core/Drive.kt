@@ -213,7 +213,8 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
     /**
      * Uploads a new file through a resumable session in [CHUNK] pieces. [source] yields the
      * content once, front to back; a failed chunk is resent from the server's offset, which is
-     * never behind the chunk in hand.
+     * never behind the chunk in hand. From the second request on it asks for encrypted workspaces
+     * before each piece, so at most one piece follows such a change.
      */
     fun upload(workspace: PlainWorkspace, parent: String, name: String, size: Long, mtime: String?, source: InputStream): FileItem = workspace.ask {
         val start = JSONObject().put("parent", parent).put("name", name).put("file", "").put("revision", 0).put("size", size)
@@ -231,9 +232,11 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
                 var fails = 0
                 while (sent < len) {
                     try {
+                        if (base > 0 || fails > 0) workspaces() // it may have become encrypted meanwhile
                         workspace.ask { api.put(path, "bytes ${base + sent}-${base + len - 1}/$size", chunk, sent, len - sent) }
                         sent = len
                     } catch (e: IOException) {
+                        if (e is LocalError) throw e
                         if (e is ApiError && e.status != 409 && e.status < 500) throw e
                         if (++fails == 5) throw e
                         val received = api.call("GET", path).getLong("received")

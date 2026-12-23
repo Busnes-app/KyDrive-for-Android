@@ -28,7 +28,7 @@ checks. Older servers may require an upgrade to support phone linking and device
 | You don't have permission | Refresh; ask the owner about current access |
 | This workspace is encrypted | This app cannot open it yet. Tap **Open in the browser** |
 | This server stores only encrypted files | This app cannot open them yet. Use the server in the browser. If that is no longer true of your own server, unlink the phone in Settings and link it again |
-| This phone could not read or store the file, whatever you open | The phone's list of encrypted workspaces may be damaged. The app stops rather than guess. Unlink the phone in Settings and link it again |
+| The list of encrypted workspaces on this phone is damaged | The app stops rather than guess what is encrypted. Tap **Open Settings**, unlink the phone and link it again. Files on the server and files you saved outside the app stay. Start an unfinished upload again |
 | That is no longer there | Refresh; the item may have moved, been trashed or become inaccessible |
 | Changed on the server/name taken | Refresh and use a different name where appropriate |
 | Not enough space | Ask the workspace manager about quota, trash and retained versions |

@@ -59,7 +59,8 @@
 - Encrypted workspaces and servers get no readable name, file or content (owner, 2026-12-23). Every
   call on files takes a `PlainWorkspace` (`core/PlainWorkspace.kt`), and only `Drive.plain` makes one,
   from a fresh `vault` and `e2e_only` and from the marks this phone kept (`SessionStore.marks`: hashes
-  in `noBackupFilesDir/encrypted`, closed by a checksum line; a damaged file stops every call). Call it inside the action, never earlier: a mark may appear in
+  in `noBackupFilesDir/encrypted`, closed by a checksum line; `encrypted.tmp` is a write that was interrupted and counts when whole; a
+  damaged one is `DamagedMarks`, which stops every call until a new link). Call it inside the action, never earlier: a mark may appear in
   between. A mark is never taken back; only a wipe deletes it. `BuildConfig.HOSTED_SERVER` is always
   marked. `Encrypted` is not an `IOException`: it starts no outage, and nothing retries it.
   `Session.drive` is the only way the app builds a `Drive`. Photo backup, share-in, offline copies and a
