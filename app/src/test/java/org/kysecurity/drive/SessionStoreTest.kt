@@ -331,11 +331,14 @@ class SessionStoreTest {
         val list = File(sealed.parentFile, "encrypted")
         val next = File(sealed.parentFile, "encrypted.tmp")
         for (before in listOf(emptyList(), listOf("w1"))) {
-            list.delete()
-            for (id in before + "w2") store.marks(session).add(id)
+            fun start(ids: List<String>) {
+                assertTrue(store.wipe())
+                store.save(session, linking = true)
+                for (id in ids) store.marks(session).add(id)
+            }
+            start(before + "w2")
             val whole = list.readText()
-            list.delete()
-            for (id in before) store.marks(session).add(id)
+            start(before)
             val old = if (list.exists()) list.readText() else null
 
             for (part in listOf("", whole.take(10), whole.dropLast(1))) {
@@ -349,6 +352,45 @@ class SessionStoreTest {
             assertFalse(next.exists())
             assertEquals(whole, list.readText())
         }
+    }
+
+    @Test
+    fun aListOfMarksThatIsGoneIsDamageAndNotAnEmptyOne() {
+        val list = File(sealed.parentFile, "encrypted")
+        assertFalse("a phone that never saw a mark", store.marks(session).has("w1"))
+
+        // The Keystore fails after the list was written: the next mark makes up for the note.
+        SessionStore.cached = null
+        store.load()
+        keys.busy = true
+        store.marks(session).add("w1")
+        keys.busy = false
+        assertFalse(store.load()!!.marks)
+        store.marks(session).add("w1")
+        assertTrue(store.load()!!.marks && store.marks(session).has("w1"))
+
+        store.save(session) // from a caller that knows nothing of the note
+        val whole = list.readText()
+        for (process in listOf("the same", "a new one")) {
+            list.delete()
+            assertThrows(process, DamagedMarks::class.java) { store.marks(session).has("w1") }
+            assertThrows(process, DamagedMarks::class.java) { store.marks(session).add("w2") }
+            assertFalse(list.exists())
+            SessionStore.cached = null
+        }
+
+        // A new link without an erase finds the list, and notes it again.
+        list.writeText(whole)
+        assertEquals(Ending.DONE, store.revoke("kyd_1", wipe = false))
+        val next = session.copy(token = "kyd_2")
+        store.save(next, linking = true)
+        list.delete()
+        assertThrows(DamagedMarks::class.java) { store.marks(next).has("w1") }
+
+        // The way out: unlinking takes the note too.
+        assertTrue(store.wipe())
+        store.save(session, linking = true)
+        assertFalse(store.marks(session).has("w1"))
     }
 
     @Test

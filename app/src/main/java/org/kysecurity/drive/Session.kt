@@ -29,8 +29,9 @@ import javax.crypto.spec.GCMParameterSpec
  * A linked phone: the server, the device token, the account it belongs to, the alias of its
  * signing key ([DeviceSigningKey]; empty for a phone linked before signing) and its TLS [pin]
  * (null for a phone linked before pinning: its next 2xx answer pins the leaf it came over).
+ * [marks]: this phone keeps a list of what is encrypted ([SessionStore.marks]).
  */
-data class Session(val origin: String, val token: String, val userId: String, val user: String, val device: String, val keyAlias: String = "", val pin: TlsPin? = null) {
+data class Session(val origin: String, val token: String, val userId: String, val user: String, val device: String, val keyAlias: String = "", val pin: TlsPin? = null, val marks: Boolean = false) {
     val host: String get() = origin.removePrefix("https://")
 
     /** A key the session names but the Keystore lost signs nothing, and the server refuses the token. */
@@ -144,13 +145,15 @@ class SessionStore internal constructor(
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 1, IV))
             val json = JSONObject(cipher.doFinal(bytes, 1 + IV, bytes.size - 1 - IV).toString(Charsets.UTF_8))
             val pin = json.optString("pin").takeIf { it.isNotEmpty() }?.let { TlsPin(it, json.optString("identity_key").ifEmpty { null }, json.optLong("pin_issued_at")) }
-            Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin)
+            Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin, json.optBoolean("marks"))
         }.onSuccess { cached = it }.getOrNull()
 
     /** Stores [s]. Only a new link, [linking], may replace a session key the Keystore can no longer use. */
-    fun save(s: Session, linking: Boolean = false): Unit = synchronized(LOCK) {
+    fun save(session: Session, linking: Boolean = false): Unit = synchronized(LOCK) {
+        // The note that a list exists is never lost to a caller that held the session before it was made.
+        val s = session.copy(marks = session.marks || encrypted.exists() || encryptedNext.exists() || cached?.let { it.token == session.token && it.marks } == true)
         if (wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
-        val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias)
+        val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias).put("marks", s.marks)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
         val cipher = try {
             sealing(keys.get() ?: keys.create())
@@ -195,7 +198,16 @@ class SessionStore internal constructor(
         private fun seen(): List<String> = when {
             encryptedNext.exists() -> read(encryptedNext).also { onThisPhone(::replace) }
             encrypted.exists() -> read(encrypted)
+            this@SessionStore.read()?.marks == true -> throw DamagedMarks() // there was one
             else -> emptyList()
+        }
+
+        /**
+         * Notes in the session that a list exists, after the list itself: from now on a missing one is
+         * damage. When the Keystore cannot do it now, the next mark or save does.
+         */
+        private fun note(stored: Session?) {
+            if (stored != null && !stored.marks) runCatching { save(stored.copy(marks = true)) }
         }
 
         private fun read(list: File): List<String> {
@@ -216,8 +228,9 @@ class SessionStore internal constructor(
 
         override fun add(id: String): Unit = synchronized(LOCK) {
             val seen = seen()
-            if (line(id) in seen) return
-            if (this@SessionStore.read()?.token != s.token) throw IOException("the session has ended")
+            val stored = this@SessionStore.read()
+            if (line(id) in seen) return note(stored)
+            if (stored?.token != s.token) throw IOException("the session has ended")
             val marks = (seen + line(id)).joinToString("\n")
             onThisPhone {
                 try {
@@ -231,6 +244,7 @@ class SessionStore internal constructor(
                 }
                 replace()
             }
+            note(stored)
         }
     }
 
