@@ -311,7 +311,7 @@ class SessionStoreTest {
     fun everyHostedAddressIsEncryptedExceptTheReviewersDemo() {
         val demo = "https://drive.demo.krotri.app"
         for (origin in listOf("https://drive.krotri.app", "https://drive.krotri.app:443", "https://drive.staging.krotri.app",
-            "https://DRIVE.krotri.app", "https://drive.krotri.app.", "https://krotri.app", "https://drive.krotri.app:8443", "$demo:8443"))
+            "https://drive.KROTRI.App", "https://drive.krotri.app.", "https://krotri.app", "https://drive.krotri.app:8443", "$demo:8443"))
             assertTrue(origin, alwaysEncrypted(origin, demo))
         for (origin in listOf(demo, "$demo:443", "https://drive.krotri.app.example", "https://notkrotri.app", "https://drive.example"))
             assertFalse(origin, alwaysEncrypted(origin, demo))
