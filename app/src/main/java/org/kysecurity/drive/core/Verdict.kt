@@ -17,6 +17,9 @@ enum class Verdict {
     /** The server did not accept the phone. Access pauses and is tried again. */
     PAUSED,
 
+    /** The answer is about an earlier link of this phone, so nothing was touched. */
+    STALE,
+
     /** Confirmed revocation without a wipe: the link ends and nothing else is touched. */
     UNLINKED,
 
@@ -42,6 +45,16 @@ fun Api.judge(e: Throwable): Verdict = when {
     e.status == 401 -> Verdict.PAUSED
     e.status >= 500 || e.status in 300..399 || e.status == 408 || e.status == 429 -> Verdict.OUTAGE
     else -> Verdict.OTHER
+}
+
+/**
+ * This verdict about the phone once it is known whose link it is about and what was done.
+ * [earlierLink]: another link has replaced the one asked with. [unfinished]: a confirmed
+ * revocation left something behind.
+ */
+fun Verdict.settled(earlierLink: Boolean, unfinished: Boolean): Verdict = when (this) {
+    Verdict.PAUSED, Verdict.UNLINKED, Verdict.WIPE -> if (earlierLink) Verdict.STALE else if (unfinished) Verdict.PAUSED else this
+    else -> this
 }
 
 /**

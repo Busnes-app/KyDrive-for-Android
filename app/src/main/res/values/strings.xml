@@ -39,6 +39,7 @@
     <string name="saving">Saving %1$s…</string>
     <string name="saved">Saved %1$s.</string>
     <string name="no_app">No app on this phone opens this kind of file.</string>
+    <string name="error_earlier_link">That answer was about an earlier link of this phone. Nothing changed here.</string>
     <string name="error_signed_out">%1$s did not accept this phone, so access is paused. Nothing on it was deleted.</string>
     <string name="error_denied">You don\'t have permission to do that here.</string>
     <string name="error_gone">That is no longer there. Refresh and try again.</string>

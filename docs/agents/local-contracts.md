@@ -37,7 +37,9 @@
 - No server answer deletes keys, files or the link except a confirmed revocation (owner,
   2026-12-22). `Api.judge` (`core/Verdict.kt`) decides: `device_revoked` with a boolean `wipe`
   counts only when a second route (`GET /api/drive/device`, or `GET /api/drive/workspaces` when
-  the device route answered first) says the same. `wipe: true` erases everything
+  the device route answered first) says the same. That route overrules the revocation only with its
+  own well-formed answer; any other `200` pauses. An answer about an earlier link of this phone
+  touches nothing and says so (`Verdict.STALE`). `wipe: true` erases everything
   (`SessionStore.wipe`); `wipe: false` deletes only the signing key, the session and its key, in
   that order. The revocation is recorded first (`revoked`: a hash of the token and the wipe flag).
   Until all of it is carried out, also while the session can't be read, `load` gives no session and

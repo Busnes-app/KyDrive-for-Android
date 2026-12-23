@@ -59,6 +59,38 @@ class VerdictTest {
     }
 
     @Test
+    fun theOtherRouteAcceptsThePhoneOnlyWithItsOwnAnswer() {
+        val cases = mapOf(
+            "[]" to Verdict.OTHER,
+            """[{"id":"w1","name":"Mine","kind":"personal"}]""" to Verdict.OTHER,
+            "<html>" to Verdict.PAUSED,
+            "{}" to Verdict.PAUSED,
+            """[{"hello":1}]""" to Verdict.PAUSED,
+        )
+        route(DEVICE, 401, REVOKED_WIPE)
+        val e = assertThrows(ApiError::class.java) { api.account() }
+        for ((body, want) in cases) {
+            route(WORKSPACES, 200, body)
+            assertEquals(body, want, api.judge(e))
+            server.removeContext(WORKSPACES)
+        }
+    }
+
+    @Test
+    fun anAnswerAboutAnEarlierLinkIsNeverReportedAsAboutThisOne() {
+        val aboutThePhone = setOf(Verdict.PAUSED, Verdict.UNLINKED, Verdict.WIPE)
+        val clock = OutageClock({ null }, { error("an earlier link started an outage") })
+        for (v in Verdict.entries) {
+            for (unfinished in listOf(false, true)) {
+                assertEquals(if (v in aboutThePhone) Verdict.STALE else v, v.settled(earlierLink = true, unfinished = unfinished))
+            }
+            assertEquals(v, v.settled(earlierLink = false, unfinished = false))
+            assertEquals(if (v in aboutThePhone) Verdict.PAUSED else v, v.settled(earlierLink = false, unfinished = true))
+        }
+        assertFalse(Verdict.STALE.pauses(clock) { error("files were closed") })
+    }
+
+    @Test
     fun anUnconfirmedRevocationOnlyPauses() {
         val seconds = listOf(
             503 to """{"error":"x","code":"unavailable"}""",
@@ -68,6 +100,10 @@ class VerdictTest {
             302 to "",
             401 to "<html>",
             401 to REVOKED_KEEP, // the two disagree about the wipe
+            200 to "<html>Please sign in</html>",
+            200 to "{}",
+            200 to "nonsense",
+            200 to "",
         )
         for (second in seconds) {
             assertEquals("$second", Verdict.PAUSED, verdict(401, REVOKED_WIPE, second))

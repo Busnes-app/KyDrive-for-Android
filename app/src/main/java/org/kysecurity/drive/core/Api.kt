@@ -63,9 +63,12 @@ class Api(
     /** Whether the server accepts this device right now. Only a well-formed account answer counts. */
     internal fun accepted(): Boolean = runCatching { account() }.isSuccess
 
-    /** What a read of another route than [asked] throws, or null when the server accepts this device. */
+    /**
+     * What a read of another route than [asked] throws, or null when the server accepts this device.
+     * A `200` counts only with the answer that route gives; anything else throws too.
+     */
     internal fun probe(asked: String): Throwable? =
-        runCatching { open("GET", if (asked == DEVICE) "/api/drive/workspaces" else DEVICE).answer { } }.exceptionOrNull()
+        runCatching { if (asked == DEVICE) Drive(this).workspaces() else account() }.exceptionOrNull()
 
     /** Revokes this device on the server. Already revoked counts as done. */
     fun unlink() {

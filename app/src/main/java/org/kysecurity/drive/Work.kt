@@ -21,6 +21,7 @@ import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.judge
 import org.kysecurity.drive.core.pauses
 import org.kysecurity.drive.core.rechecked
+import org.kysecurity.drive.core.settled
 import javax.net.ssl.SSLException
 
 /**
@@ -63,6 +64,9 @@ class Failure(val verdict: Verdict, val pauses: Boolean, val text: String)
 /** Whether [session] is still this phone's link: an answer about an older one changes nothing. */
 private fun current(context: Context, session: Session) = SessionStore(context).load()?.token == session.token
 
+/** Whether another link has replaced [session]. Not so when there is none, or none that can be read now. */
+private fun replaced(context: Context, session: Session) = SessionStore(context).load()?.let { it.token != session.token } == true
+
 /** The server answered a request of [session], which ends an outage. */
 fun answered(context: Context, session: Session) {
     if (current(context, session)) outageClock(context).answered()
@@ -78,16 +82,17 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
     val judged = runCatching { session.api(context).judge(e) }.getOrDefault(Verdict.OTHER)
     val revoked = judged == Verdict.UNLINKED || judged == Verdict.WIPE
     // Trouble here must not end the job, nor be reported as done: every load goes on with it.
-    val unfinished = revoked &&
-        runCatching { SessionStore(context).revoke(session.token, judged == Verdict.WIPE) }.getOrDefault(Ending.UNFINISHED) == Ending.UNFINISHED
+    val ending = if (!revoked) null else runCatching { SessionStore(context).revoke(session.token, judged == Verdict.WIPE) }.getOrDefault(Ending.UNFINISHED)
+    val unfinished = ending == Ending.UNFINISHED
     val mine = current(context, session)
-    val verdict = if (unfinished) Verdict.PAUSED else judged
+    val verdict = judged.settled(ending == Ending.OTHER_LINK || replaced(context, session), unfinished)
     // Asked before a pause ends files open in other apps.
     val plain401 = e is ApiError && e.status == 401 && !e.revoked
     val clock = outageClock(context)
     val shown = if (plain401 && mine) verdict.rechecked(clock) { runCatching { session.api(context).accepted() }.getOrDefault(false) } else verdict
     val pauses = mine && shown.pauses(clock, OpenProvider::forget)
     val text = when {
+        shown == Verdict.STALE -> context.getString(R.string.error_earlier_link)
         unfinished -> context.getString(R.string.removal_unfinished, session.host)
         shown == Verdict.WIPE -> context.branded(R.string.revoked)
         shown == Verdict.UNLINKED -> context.getString(R.string.unlinked_by_server, session.host)
