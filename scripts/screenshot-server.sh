@@ -28,9 +28,13 @@ front() {
   socat "OPENSSL-LISTEN:$tls,reuseaddr,fork,cert=$dir/leaf.pem,key=$dir/leaf.key,verify=0" "$1" > "$dir/socat.log" 2>&1 < /dev/null &
   echo $! > "$dir/socat.pid"
 }
+# Ends it with its children: each holds one connection, which the app would go on using.
 unfront() {
-  kill "$(cat "$dir/socat.pid")"
-  while kill -0 "$(cat "$dir/socat.pid")" 2> /dev/null; do sleep 0.1; done
+  local pid
+  for pid in $(cat "$dir/socat.pid") $(pgrep -P "$(cat "$dir/socat.pid")"); do
+    kill "$pid" 2> /dev/null || true
+    while kill -0 "$pid" 2> /dev/null; do sleep 0.1; done
+  done
 }
 json() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
