@@ -2,6 +2,9 @@
 
 ## 0.1.2 — pending
 
+- An upload no longer fails when the server is busy for a moment while saving it. The app waits as
+  long as the server asks and tries that last step again, up to five times, without sending the file
+  again.
 - An unexpected server answer no longer deletes anything on the phone. A revocation is confirmed
   with a second request first. With an erase it removes everything as before; without one it
   removes only the link and its keys. Any other refusal, or 24 hours without an answer, pauses

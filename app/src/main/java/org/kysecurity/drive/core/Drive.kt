@@ -55,7 +55,7 @@ internal inline fun <T> onThisPhone(block: () -> T): T = try {
 data class Listing(val folders: List<Folder>, val files: List<FileItem>)
 
 /** The drive routes a phone uses, on top of [Api]. Blocking; call off the main thread. */
-class Drive(private val api: Api) {
+class Drive(private val api: Api, private val pause: (Long) -> Unit = { Thread.sleep(it) }) {
 
     fun workspaces(): List<Workspace> = api.array("GET", "/api/drive/workspaces").objects().map {
         Workspace(it.getString("id"), it.getString("name"), it.getString("kind"), it.optString("role"), it.optLong("head"))
@@ -197,11 +197,47 @@ class Drive(private val api: Api) {
                 if (!thrown) throw LocalError(e)
             }
         }
-        return file(api.call("POST", "$path/complete"))
+        return file(complete(path))
+    }
+
+    /**
+     * Saves a fully sent upload. After KyDrive's own 503 ([SAVED_NOTHING]) only this step is sent
+     * again, after the wait it names. After the last such answer it cancels [session], which
+     * nothing would use again. After any other failure it leaves [session] alone: the file may be
+     * saved, or still being saved.
+     */
+    private fun complete(session: String): JSONObject {
+        var tries = 0
+        while (true) {
+            val conn = api.open("POST", "$session/complete")
+            val wait = conn.getHeaderField("Retry-After")?.toLongOrNull()
+            try {
+                return with(api) { conn.answer { Api.parse(it) } }
+            } catch (e: ApiError) {
+                if (e.status != 503 || wait == null || e.code !in SAVED_NOTHING) throw e
+                if (++tries == COMPLETE_TRIES) {
+                    runCatching { api.call("DELETE", session) } // if this fails, it expires on the server
+                    throw e
+                }
+                pause(wait.coerceIn(1, 30) * 1000)
+            }
+        }
     }
 
     companion object {
         const val CHUNK = 8 shl 20
+        private const val COMPLETE_TRIES = 5
+
+        /**
+         * The texts of KyDrive's own 503 to a completion: it saved nothing and still holds the
+         * bytes. Two of them come without a code. Whoever answers for it (a proxy in front) does
+         * not know that, whatever its page or its `Retry-After` says.
+         */
+        private val SAVED_NOTHING = setOf(
+            "KyDrive is temporarily unavailable; try again",
+            "Server busy completing uploads; retry",
+            "Storage grant is being refreshed; try again shortly",
+        )
 
         /** The server's ValidName: 1–255 UTF-8 bytes, untrimmed, not . or .., no slashes or control or format characters. */
         fun validName(name: String): Boolean {
