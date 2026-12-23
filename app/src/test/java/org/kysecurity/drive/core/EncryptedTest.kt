@@ -339,6 +339,22 @@ class EncryptedTest {
     }
 
     @Test
+    fun anUploadIsCancelledWhenThePhoneCannotKeepTheMark() {
+        val full = object : Marks {
+            override fun has(id: String) = false
+            override fun add(id: String) = throw LocalError(IOException("no space"))
+        }
+        val size = Drive.CHUNK + 3
+        val d = Drive(api, full) {}
+        onRequest = { if (it.startsWith("PUT")) vault = "v1" }
+        assertThrows(UnkeptMark::class.java) { d.upload(d.plain("w1"), "", "n", size.toLong(), null, ByteArray(size).inputStream()) }
+        assertEquals(1, lines.count { it.startsWith("PUT") })
+        assertEquals("DELETE /api/drive/upload-sessions/s1", lines.last())
+        settings = 200 to """{"e2e_only":true}"""
+        assertThrows(UnkeptMark::class.java) { d.requireReadable() }
+    }
+
+    @Test
     fun anUploadRefusedAtItsLastStepIsCancelledToo() {
         special["POST /api/drive/upload-sessions/s1/complete"] = 409 to """{"error":"This workspace is end-to-end encrypted"}"""
         special["DELETE"] = 503 to "" // the refusal is what the person hears, also when this fails

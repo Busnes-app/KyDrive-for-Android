@@ -55,6 +55,7 @@
     <string name="marks_damaged">The list of encrypted workspaces on this phone is damaged, so the app opens and sends no files. Unlink this phone in Settings, then link it again. Nothing on the server is lost.</string>
     <!-- In a toast, which shows two lines. -->
     <string name="error_marks_damaged">Link this phone again: its list of encrypted workspaces is damaged. Nothing on the server is lost.</string>
+    <string name="error_mark_not_kept">A workspace is encrypted, but this phone could not note that, so the app stopped. Free some space and try again.</string>
     <string name="open_settings">Open Settings</string>
     <string name="open_browser">Open in the browser</string>
     <!-- In a toast, which shows two lines: the reason first, the file name last. -->

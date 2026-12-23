@@ -14,13 +14,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kysecurity.drive.core.ApiError
+import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.Encrypted
 import org.kysecurity.drive.core.IncompleteSave
-import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.LocalError
 import org.kysecurity.drive.core.OutageClock
 import org.kysecurity.drive.core.PhoneTime
 import org.kysecurity.drive.core.TransferError
+import org.kysecurity.drive.core.UnkeptMark
 import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.judge
@@ -123,6 +124,7 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         e is SSLException -> context.getString(R.string.error_certificate, session.host)
         e is IncompleteSave -> context.getString(R.string.error_save_incomplete)
         e is DamagedMarks -> context.getString(R.string.error_marks_damaged)
+        e is UnkeptMark -> context.getString(R.string.error_mark_not_kept)
         e is LocalError -> context.getString(R.string.error_local)
         e is TransferError -> context.getString(R.string.error_transfer)
         else -> context.getString(R.string.error_unreachable, session.host)

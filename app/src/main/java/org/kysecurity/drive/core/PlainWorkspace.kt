@@ -31,6 +31,9 @@ class Encrypted(val server: Boolean) : RuntimeException(if (server) "the server 
 /** The kept [Marks] are damaged, so nothing says what is encrypted. Only a new link helps; the server has lost nothing. */
 class DamagedMarks : LocalError(IOException("the list of what is encrypted is damaged"))
 
+/** Something is encrypted, and this phone could not store that. It goes on with nothing until it can. */
+class UnkeptMark(cause: IOException) : LocalError(cause)
+
 /** Throws [Encrypted] when [id], or the whole server, is marked. */
 fun Marks.refuse(id: String) {
     if (has(Marks.SERVER)) throw Encrypted(server = true)

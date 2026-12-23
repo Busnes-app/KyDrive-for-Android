@@ -62,8 +62,16 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
 
     fun workspaces(): List<Workspace> = api.array("GET", "/api/drive/workspaces").objects().map {
         val id = it.getString("id")
-        if (it.marked("vault")) marks.add(id)
+        if (it.marked("vault")) keep(id)
         Workspace(id, it.getString("name"), it.getString("kind"), it.optString("role"), it.optLong("head"), marks.has(id))
+    }
+
+    private fun keep(id: String) = try {
+        marks.add(id)
+    } catch (e: DamagedMarks) {
+        throw e
+    } catch (e: LocalError) {
+        throw UnkeptMark(e)
     }
 
     /**
@@ -93,7 +101,7 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
                 if (e.status !in 400..499 || e.status == 408 || e.status == 429) throw e
                 null
             }
-            if (settings?.marked("e2e_only") == true) marks.add(Marks.SERVER)
+            if (settings?.marked("e2e_only") == true) keep(Marks.SERVER)
         }
         if (marks.has(Marks.SERVER)) throw Encrypted(server = true)
     }
@@ -249,7 +257,7 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
             }
         } catch (t: Throwable) {
             thrown = true
-            if (t is Encrypted) cancel(path)
+            if (t is Encrypted || t is LocalError) cancel(path) // this phone cannot go on with it
             throw t
         } finally {
             // Closing the picked source is this phone's business. A failure here is a local
