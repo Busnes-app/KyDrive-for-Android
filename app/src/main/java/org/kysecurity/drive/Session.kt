@@ -13,6 +13,8 @@ import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.lock.Lock
 import java.io.File
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -105,7 +107,10 @@ class SessionStore internal constructor(
     /** A confirmed revocation that isn't carried out yet: [digest] of its link's token, and its wipe flag. */
     private val record = File(dir, "revoked")
 
-    /** What was seen as encrypted, a [digest] per line: no server, workspace or name. */
+    /**
+     * What was seen as encrypted, a [digest] per line: no server, workspace or name. The last line is
+     * the [digest] of the others, so a damaged file stops the caller instead of losing marks.
+     */
     private val encrypted = File(dir, "encrypted")
 
     fun load(): Session? = synchronized(LOCK) { read() }
@@ -184,7 +189,13 @@ class SessionStore internal constructor(
      */
     fun marks(s: Session): Marks = object : Marks {
         private fun line(id: String) = digest("${s.origin}\n$id")
-        private fun seen() = onThisPhone { if (encrypted.exists()) encrypted.readLines() else emptyList() }
+        private fun seen(): List<String> = onThisPhone {
+            if (!encrypted.exists()) return@onThisPhone emptyList()
+            val lines = encrypted.readLines()
+            val marks = lines.dropLast(1)
+            if (marks.isEmpty() || lines.last() != digest(marks.joinToString("\n"))) throw IOException("the list of what is encrypted is damaged")
+            marks
+        }
 
         override fun has(id: String): Boolean = synchronized(LOCK) {
             (id == Marks.SERVER && alwaysEncrypted(s.origin)) || line(id) in seen()
@@ -196,11 +207,13 @@ class SessionStore internal constructor(
             if (read()?.token != s.token) throw IOException("the session has ended")
             onThisPhone {
                 val tmp = File(dir, "encrypted.tmp")
+                val marks = (seen + line(id)).joinToString("\n")
                 tmp.outputStream().use {
-                    it.write((seen + line(id)).joinToString("\n").toByteArray())
+                    it.write("$marks\n${digest(marks)}".toByteArray())
                     it.fd.sync() // a power cut must not leave an empty file behind the rename
                 }
                 if (!tmp.renameTo(encrypted)) throw IOException("could not store what is encrypted")
+                FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) } // nor lose the rename
             }
         }
     }

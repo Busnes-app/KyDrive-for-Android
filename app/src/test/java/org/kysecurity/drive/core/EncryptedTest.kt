@@ -175,6 +175,46 @@ class EncryptedTest {
         assertNothingLeaves(server = false)
     }
 
+    /**
+     * The gap no question can close: the workspace becomes encrypted after the last answer. Only an
+     * empty one can, so the one thing on its way is a new name. The server refuses it, and that is all.
+     */
+    @Test
+    fun aWorkspaceThatBecomesEncryptedAfterTheQuestionsGetsOneRefusedRequest() {
+        val refusal = 409 to """{"error":"This workspace is end-to-end encrypted"}"""
+        for ((action, path) in listOf("addFolder" to "folders", "upload" to "upload-sessions")) {
+            val fresh = MemoryMarks()
+            val d = Drive(api, fresh) {}
+            special.clear()
+            onRequest = { if (it == "GET /api/settings") special["POST /api/drive/workspaces/w1/$path"] = refusal }
+            sent.clear()
+            val untouched = object : InputStream() {
+                override fun read(): Int = throw AssertionError("the file was read")
+            }
+            assertThrows(action, Encrypted::class.java) {
+                val to = d.plain("w1")
+                if (action == "upload") d.upload(to, "", NAME, 3, null, untouched) else d.addFolder(to, "", NAME)
+            }
+            assertEquals(action, listOf("GET /api/drive/workspaces", "GET /api/settings", "POST /api/drive/workspaces/w1/$path"), lines)
+            assertTrue("remembered", fresh.has("w1"))
+        }
+    }
+
+    @Test
+    fun aWorkspaceTheListLeavesOutNeedsADirectShare() {
+        val shares = "GET /api/drive/shared-with-me"
+        assertEquals(404, assertThrows(ApiError::class.java) { drive.addFolder(drive.plain("w9"), "", NAME) }.status)
+        assertUnseen()
+        special[shares] = 200 to """[{"kind":"folder","id":"d9","workspace":"w9","workspace_name":"Hers","name":"n","role":"editor"}]"""
+        assertEquals("w9", drive.plain("w9").id)
+        assertThrows(ApiError::class.java) { drive.plain("w8") }
+        special[shares] = 503 to ""
+        assertThrows(IOException::class.java) { drive.plain("w9") }
+        sent.clear()
+        drive.plain("w1")
+        assertTrue("not asked for a listed one", shares !in lines)
+    }
+
     @Test
     fun nothingIsSentToAServerOfEncryptedFiles() {
         actions.getValue("list")()

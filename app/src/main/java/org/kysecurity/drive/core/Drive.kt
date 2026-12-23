@@ -66,11 +66,19 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
         Workspace(id, it.getString("name"), it.getString("kind"), it.optString("role"), it.optLong("head"), marks.has(id))
     }
 
-    /** Asks the server, then gives workspace [id] for use, or throws [Encrypted]. */
+    /**
+     * Asks the server, then gives workspace [id] for use, or throws [Encrypted]. The list leaves out
+     * the workspace of a direct share. The share itself answers for that one: a workspace that holds
+     * a file or folder cannot become encrypted. An ID the server names nowhere is not found.
+     */
     fun plain(id: String): PlainWorkspace {
-        workspaces() // signed, and first: a revoked phone or a stopped organization shows here
+        val listed = workspaces() // signed, and first: a revoked phone or a stopped organization shows here
         requireReadable()
-        return PlainWorkspace.of(id, marks)
+        val workspace = PlainWorkspace.of(id, marks)
+        if (listed.none { it.id == id } && sharedWithMe().none { it.workspace == id }) {
+            throw ApiError(404, "not found", null, "/api/drive/workspaces", "")
+        }
+        return workspace
     }
 
     /**
@@ -155,7 +163,6 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
             is FileItem -> api.call("PUT", "/api/drive/files/${seg(item.id)}/trash", JSONObject().put("revision", item.revision).put("trashed", trashed))
             is Folder -> api.call("PUT", "/api/drive/folders/${seg(item.id)}/trash", JSONObject().put("trashed", trashed))
         }
-        Unit
     }
 
     /**

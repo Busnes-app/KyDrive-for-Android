@@ -308,6 +308,23 @@ class SessionStoreTest {
     }
 
     @Test
+    fun aDamagedListOfMarksStopsTheCallerAndLosesNoneQuietly() {
+        store.marks(session).add("w1")
+        store.marks(session).add("w2")
+        val file = File(sealed.parentFile, "encrypted")
+        val whole = file.readText()
+        val (first, second, sum) = whole.lines()
+        for (damaged in listOf("", "\n", first, "$first\n$second", "$first\n$sum", "$second\n$sum", sum, whole.dropLast(1), whole.replaceFirstChar { if (it == '0') '1' else '0' })) {
+            file.writeText(damaged)
+            assertThrows(damaged, LocalError::class.java) { store.marks(session).has("w1") }
+            assertThrows(damaged, LocalError::class.java) { store.marks(session).add("w3") }
+            assertEquals("not written over", damaged, file.readText())
+        }
+        file.writeText(whole)
+        assertTrue(store.marks(session).has("w1") && store.marks(session).has("w2"))
+    }
+
+    @Test
     fun everyHostedAddressIsEncryptedExceptTheReviewersDemo() {
         val demo = "https://drive.demo.krotri.app"
         for (origin in listOf("https://drive.krotri.app", "https://drive.krotri.app:443", "https://drive.staging.krotri.app",

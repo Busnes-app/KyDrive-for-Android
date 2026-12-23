@@ -22,8 +22,10 @@ list. When you open it, the app says **This workspace is encrypted. Open it in t
 and **Open in the browser** opens your server's web page. Some servers store only encrypted
 files, Krotri Drive's own service among them. There the app says so instead of showing files.
 
-The app sends no file names and no files to an encrypted workspace. It asks the server before
-it opens a folder, adds or changes something. Once this phone has seen a workspace or a server
+The app asks the server before it opens a folder, adds or changes something, and sends no file
+names and no files to a workspace that is encrypted by then. Only an empty workspace can become
+encrypted. If that happens in the moment after the question, the name of a new folder or file may
+still be on its way. The server refuses it, and the app sends nothing more. Once this phone has seen a workspace or a server
 as encrypted, it keeps to that, even if the server later stops saying so. Unlinking the phone
 in Settings ends it.
 
