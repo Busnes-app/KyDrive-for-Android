@@ -4,11 +4,13 @@
 #   screenshot-server.sh start DIR   starts it, seeds files, writes DIR/ca.pem; prints nothing
 #   screenshot-server.sh link DIR    prints a fresh one-time kydrive://link
 #   screenshot-server.sh pause DIR   answers every request as for a stopped organization
+#   screenshot-server.sh encrypt DIR [server]  answers as with an encrypted workspace "Board",
+#                                    or as a server that stores only encrypted files
 #   screenshot-server.sh resume DIR  ends that
 #   screenshot-server.sh stop DIR    stops it
 # Needs KYDRIVE_SERVER_BIN, openssl, socat, curl and python3. Development mode, relays off.
 set -euo pipefail
-cmd=${1:?start, link, pause, resume or stop}
+cmd=${1:?start, link, pause, encrypt, resume or stop}
 dir=${2:?state directory}
 free() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 [ "$cmd" = start ] && { mkdir -p "$dir"; free > "$dir/tls_port"; }
@@ -111,6 +113,24 @@ pause)
   chmod +x "$dir/stopped.sh"
   unfront
   front "EXEC:$dir/stopped.sh"
+  ;;
+encrypt)
+  # Encrypting a workspace needs keys that only the web app makes, so these are the two marks alone.
+  if [ "${3:-}" = server ]; then only=true; else only=false; fi
+  cat > "$dir/encrypted.sh" <<SH
+#!/bin/sh
+read -r method path rest
+sed '/^\r*\$/q' > /dev/null
+case \$path in
+  /api/drive/workspaces) body='[{"id":"p1","name":"Mine","kind":"personal","role":"manager"},{"id":"b1","name":"Board","kind":"shared","role":"editor","vault":"v1"}]' ;;
+  /api/settings) body='{"e2e_only":$only}' ;;
+  *) body='[]' ;;
+esac
+printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "\${#body}" "\$body"
+SH
+  chmod +x "$dir/encrypted.sh"
+  unfront
+  front "EXEC:$dir/encrypted.sh"
   ;;
 resume)
   unfront

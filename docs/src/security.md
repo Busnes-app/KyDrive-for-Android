@@ -73,6 +73,12 @@ Set a secure Android screen lock as well as the app lock.
 The app has no analytics, crash SDK, advertisements or Google Play Services requirement.
 It sends API requests and selected uploads to your configured Krotri Drive server. The
 server and its operators can read its stored files: this is not end-to-end encryption.
+The app cannot open end-to-end encrypted workspaces yet, and sends no names or files to a
+workspace it knows to be encrypted. It asks before each action. If an empty workspace becomes
+encrypted right after that, the server may still receive a new name, or the piece of up to 8 MB
+that an upload is sending. The app then stops.
+The first mark comes from the server, so a server that never says a workspace is encrypted
+receives what you put there. The phone keeps the marks as hashes, without names.
 
 The app cannot protect against a compromised server, root-level phone compromise,
 bytes retained by another app, or copies you saved outside it. No independent security

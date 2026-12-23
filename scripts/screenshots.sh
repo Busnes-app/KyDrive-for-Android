@@ -197,6 +197,19 @@ for form in phone tablet; do
     scripts/screenshot-server.sh resume "$server"
     tap "Try again"
     shot active-again "Budget 2026.xlsx"
+    # An encrypted workspace, then a server that stores nothing else. Last: the phone remembers both.
+    scripts/screenshot-server.sh encrypt "$server"
+    tap Shared
+    shot shared-encrypted "Board"
+    tap Board
+    shot encrypted-workspace "This workspace is encrypted"
+    scripts/screenshot-server.sh encrypt "$server" server
+    tap Files
+    shot encrypted-server "This server stores only encrypted files"
+    adb -s "$serial" shell "run-as org.kysecurity.drive sh -c 'echo damaged > no_backup/encrypted'"
+    tap Shared
+    shot marks-damaged "The list of encrypted workspaces"
+    scripts/screenshot-server.sh resume "$server"
   done
 
   adb -s "$serial" emu kill > /dev/null || true

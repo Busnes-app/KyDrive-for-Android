@@ -11,7 +11,12 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.kysecurity.drive.core.DamagedMarks
+import org.kysecurity.drive.core.LocalError
+import org.kysecurity.drive.core.Marks
+import org.kysecurity.drive.core.UnkeptMark
 import java.io.File
+import java.io.IOException
 import java.security.KeyStoreException
 import java.security.UnrecoverableKeyException
 import javax.crypto.KeyGenerator
@@ -70,6 +75,7 @@ class SessionStoreTest {
     @After
     fun reset() {
         SessionStore.cached = null
+        SessionStore.unkept.clear()
     }
 
     private fun assertNothingDeleted() {
@@ -268,5 +274,187 @@ class SessionStoreTest {
         assertThrows(KeyStoreException::class.java) { store.save(session.copy(token = "kyd_2"), linking = true) }
         keys.busy = false
         assertEquals(session, store.load())
+    }
+
+    @Test
+    fun whatWasSeenAsEncryptedOutlivesTheProcessAndTheLinkButNotAnErase() {
+        val marks = store.marks(session)
+        assertFalse(marks.has("w1") || marks.has(Marks.SERVER))
+        marks.add("w1")
+        marks.add("w1")
+        SessionStore.cached = null // a new process
+        assertTrue(store.marks(session).has("w1"))
+        assertFalse(store.marks(session).has("w2") || store.marks(session).has(Marks.SERVER))
+        assertFalse("another server's workspace", store.marks(session.copy(origin = "https://other.example")).has("w1"))
+        val file = File(sealed.parentFile, "encrypted")
+        assertFalse("names the server or the workspace", file.readText().let { "w1" in it || "drive.example" in it })
+        store.marks(session).add(Marks.SERVER)
+        assertTrue(store.marks(session).has(Marks.SERVER) && store.marks(session).has("w1"))
+
+        // Without an erase every other file stays, as before; the next link to the server knows it still.
+        assertEquals(Ending.DONE, store.revoke("kyd_1", wipe = false))
+        store.save(session.copy(token = "kyd_2"), linking = true)
+        assertTrue(store.marks(session.copy(token = "kyd_2")).has("w1"))
+
+        assertTrue(store.wipe())
+        assertFalse(file.exists())
+        assertThrows("a late answer writes nothing behind an erase", IOException::class.java) { marks.add("w1") }
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun marksThatCannotBeReadOrKeptStopTheCaller() {
+        val file = File(sealed.parentFile, "encrypted").apply { mkdir() } // neither read nor replaced
+        File(file, "child").writeText("x")
+        assertThrows(LocalError::class.java) { store.marks(session).has("w1") }
+        assertThrows(LocalError::class.java) { store.marks(session).add("w1") }
+    }
+
+    @Test
+    fun aDamagedListOfMarksStopsTheCallerAndLosesNoneQuietly() {
+        store.marks(session).add("w1")
+        store.marks(session).add("w2")
+        val file = File(sealed.parentFile, "encrypted")
+        val whole = file.readText()
+        val (first, second, sum) = whole.lines()
+        for (damaged in listOf("", "\n", first, "$first\n$second", "$first\n$sum", "$second\n$sum", sum, whole.dropLast(1), whole.replaceFirstChar { if (it == '0') '1' else '0' })) {
+            file.writeText(damaged)
+            assertThrows(damaged, DamagedMarks::class.java) { store.marks(session).has("w1") }
+            assertThrows(damaged, DamagedMarks::class.java) { store.marks(session).add("w3") }
+            assertEquals("not written over", damaged, file.readText())
+        }
+        file.writeText(whole)
+        assertTrue(store.marks(session).has("w1") && store.marks(session).has("w2"))
+    }
+
+    /** The app or the phone stopped after writing the new list and before it took the old one's place. */
+    @Test
+    fun anInterruptedWriteOfTheMarksIsFinishedOrStopsTheCaller() {
+        val list = File(sealed.parentFile, "encrypted")
+        val next = File(sealed.parentFile, "encrypted.tmp")
+        for (before in listOf(emptyList(), listOf("w1"))) {
+            fun start(ids: List<String>) {
+                assertTrue(store.wipe())
+                store.save(session, linking = true)
+                for (id in ids) store.marks(session).add(id)
+            }
+            start(before + "w2")
+            val whole = list.readText()
+            start(before)
+            val old = if (list.exists()) list.readText() else null
+
+            for (part in listOf("", whole.take(10), whole.dropLast(1))) {
+                next.writeText(part)
+                assertThrows(DamagedMarks::class.java) { store.marks(session).has("w2") }
+                assertThrows(DamagedMarks::class.java) { store.marks(session).add("w3") }
+                assertEquals(old, if (list.exists()) list.readText() else null)
+            }
+            next.writeText(whole)
+            assertTrue((before + "w2").all { store.marks(session).has(it) })
+            assertFalse(next.exists())
+            assertEquals(whole, list.readText())
+        }
+    }
+
+    @Test
+    fun aListOfMarksThatIsGoneIsDamageAndNotAnEmptyOne() {
+        val list = File(sealed.parentFile, "encrypted")
+        assertFalse("a phone that never saw a mark", store.marks(session).has("w1"))
+
+        // The Keystore fails after the list was written: the next mark makes up for the note.
+        SessionStore.cached = null
+        store.load()
+        keys.busy = true
+        store.marks(session).add("w1")
+        keys.busy = false
+        assertFalse(store.load()!!.marks)
+        store.marks(session).add("w1")
+        assertTrue(store.load()!!.marks && store.marks(session).has("w1"))
+
+        store.save(session) // from a caller that knows nothing of the note
+        val whole = list.readText()
+        for (process in listOf("the same", "a new one")) {
+            list.delete()
+            assertThrows(process, DamagedMarks::class.java) { store.marks(session).has("w1") }
+            assertThrows(process, DamagedMarks::class.java) { store.marks(session).add("w2") }
+            assertFalse(list.exists())
+            SessionStore.cached = null
+        }
+
+        // A new link without an erase finds the list, and notes it again.
+        list.writeText(whole)
+        assertEquals(Ending.DONE, store.revoke("kyd_1", wipe = false))
+        val next = session.copy(token = "kyd_2")
+        store.save(next, linking = true)
+        list.delete()
+        assertThrows(DamagedMarks::class.java) { store.marks(next).has("w1") }
+
+        // The way out: unlinking takes the note too.
+        assertTrue(store.wipe())
+        store.save(session, linking = true)
+        assertFalse(store.marks(session).has("w1"))
+    }
+
+    @Test
+    fun aMarkThatCannotBeStoredStopsEverythingUntilItIs() {
+        val dir = checkNotNull(sealed.parentFile)
+        for (before in listOf(emptyList(), listOf("w1"))) {
+            for (id in before) store.marks(session).add(id)
+            dir.setWritable(false)
+            assumeTrue(!dir.canWrite()) // root writes anyway
+            try {
+                assertThrows(UnkeptMark::class.java) { store.marks(session).add("w$before") }
+                // The server says nothing any more, and another screen asks: still not forgotten.
+                assertThrows(UnkeptMark::class.java) { store.marks(session).has("w$before") }
+                assertThrows(UnkeptMark::class.java) { store.marks(session).has("w9") }
+            } finally {
+                dir.setWritable(true)
+            }
+            assertFalse(store.marks(session).has("w9")) // there is space again
+            SessionStore.cached = null
+            assertTrue((before + "w$before").all { store.marks(session).has(it) })
+        }
+        dir.setWritable(false)
+        assertThrows(UnkeptMark::class.java) { store.marks(session).add("w5") }
+        dir.setWritable(true)
+        assertTrue(store.wipe())
+        store.save(session, linking = true)
+        assertFalse("an erase takes it too", store.marks(session).has("w5"))
+    }
+
+    @Test
+    fun aListLostBeforeTheLinkEndedIsStillDamageToTheNextLink() {
+        val list = File(sealed.parentFile, "encrypted")
+        store.marks(session).add("w1")
+        list.delete()
+        assertEquals(Ending.DONE, store.revoke("kyd_1", wipe = false))
+        val next = session.copy(token = "kyd_2")
+        store.save(next, linking = true)
+        SessionStore.cached = null
+        assertThrows(DamagedMarks::class.java) { store.marks(next).has("w1") }
+        assertThrows(DamagedMarks::class.java) { store.marks(next).add("w2") }
+        assertTrue(store.wipe())
+        store.save(next, linking = true)
+        assertFalse(store.marks(next).has("w1"))
+    }
+
+    @Test
+    fun everyHostedAddressIsEncryptedExceptTheReviewersDemo() {
+        val demo = "https://drive.demo.krotri.app"
+        for (origin in listOf("https://drive.krotri.app", "https://drive.krotri.app:443", "https://drive.staging.krotri.app",
+            "https://drive.KROTRI.App", "https://drive.krotri.app.", "https://krotri.app", "https://drive.krotri.app:8443", "$demo:8443"))
+            assertTrue(origin, alwaysEncrypted(origin, demo))
+        for (origin in listOf(demo, "$demo:443", "https://drive.krotri.app.example", "https://notkrotri.app", "https://drive.example"))
+            assertFalse(origin, alwaysEncrypted(origin, demo))
+        assertTrue(alwaysEncrypted(demo, "")) // a build without store review
+    }
+
+    @Test
+    fun theHostedServiceIsAlwaysEncrypted() {
+        val hosted = BuildConfig.HOSTED_SERVER
+        assertEquals(BuildConfig.BRAND_PROFILE == "krotri", hosted.isNotEmpty())
+        if (hosted.isEmpty()) return
+        for (origin in listOf(hosted, "$hosted:443")) assertTrue(origin, store.marks(session.copy(origin = origin)).has(Marks.SERVER))
+        assertFalse(store.marks(session.copy(origin = "$hosted.example")).has(Marks.SERVER))
     }
 }

@@ -193,4 +193,17 @@ class RealServerTest {
         // And the other way round: a file route first, the device route to confirm.
         assertEquals(Verdict.UNLINKED, api.judge(assertThrows(ApiError::class.java) { Drive(api).sharedWithMe() }))
     }
+
+    @Test
+    fun aReadableServerGivesItsWorkspacesForUse() {
+        val key = SoftwareKey()
+        val token = Api(base, key = key).redeem(LinkUri.parse(phoneLink().replace("srv=http%3A", "srv=https%3A"))!!.code, "Asking phone").token
+        val marks = MemoryMarks()
+        val d = Drive(Api(base, token, key), marks)
+        d.requireReadable()
+        val home = d.personal()
+        assertTrue(!home.encrypted && !marks.has(Marks.SERVER) && !marks.has(home.id))
+        val made = d.addFolder(d.plain(home.id), "", "Asked")
+        assertEquals(listOf(made), d.list(d.plain(home.id), "").folders)
+    }
 }

@@ -71,7 +71,7 @@ class Api(
      * A `200` counts only with the answer that route gives; anything else throws too.
      */
     internal fun probe(asked: String): Throwable? =
-        runCatching { if (asked == DEVICE) Drive(this).workspaces() else account() }.exceptionOrNull()
+        runCatching { if (asked == DEVICE) Drive(this, MemoryMarks()).workspaces() else account() }.exceptionOrNull()
 
     /** Revokes this device on the server. Already revoked counts as done. */
     fun unlink() {

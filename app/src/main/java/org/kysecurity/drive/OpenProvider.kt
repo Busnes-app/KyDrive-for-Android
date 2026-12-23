@@ -15,9 +15,9 @@ import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
-import org.kysecurity.drive.core.Drive
 import org.kysecurity.drive.core.FileItem
 import org.kysecurity.drive.core.RangeReader
+import org.kysecurity.drive.core.refuse
 import org.kysecurity.drive.lock.Lock
 import java.io.FileNotFoundException
 import java.util.UUID
@@ -47,12 +47,13 @@ class OpenProvider : ContentProvider() {
         val o = live(uri) ?: throw FileNotFoundException()
         if (mode != "r") throw SecurityException("read only")
         val app = context!!.applicationContext
-        val drive = Drive(o.session.api(app))
+        val drive = o.session.drive(app)
+        val workspace by lazy { drive.plain(o.file.workspace) } // on the first read, off this thread
         // The generation recorded when the URI was made: a wipe at any point after that,
         // even between the lookup above and here, leaves this reader dead.
-        val range = RangeReader(o.file.size, WINDOW, { generation == o.generation && open(app) }) { off, len ->
+        val range = RangeReader(o.file.size, WINDOW, { generation == o.generation && open(app) && o.plain(app) }) { off, len ->
             try {
-                drive.range(o.file, off, len).also { answered(app, o.session) }
+                drive.range(workspace, o.file, off, len).also { answered(app, o.session) }
             } catch (e: Exception) {
                 // Revoked or paused while another app reads: act on it now, as any other request would.
                 failure(app, o.session, e)
@@ -63,7 +64,7 @@ class OpenProvider : ContentProvider() {
         return storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, Reader(o.file.size, range), handler)
     }
 
-    private fun live(uri: Uri): Opened? = if (open(context!!)) opened[uri.lastPathSegment] else null
+    private fun live(uri: Uri): Opened? = if (open(context!!)) opened[uri.lastPathSegment]?.takeIf { it.plain(context!!) } else null
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
@@ -81,7 +82,11 @@ class OpenProvider : ContentProvider() {
         override fun onRelease() = range.close()
     }
 
-    private class Opened(val session: Session, val file: FileItem, val generation: Int)
+    private class Opened(val session: Session, val file: FileItem, val generation: Int) {
+        /** Not marked as encrypted since; asks nobody. To another app a marked file is not there. */
+        fun plain(context: Context): Boolean =
+            runCatching { SessionStore(context).marks(session).refuse(file.workspace) }.isSuccess
+    }
 
     companion object {
         private const val WINDOW = 1 shl 20

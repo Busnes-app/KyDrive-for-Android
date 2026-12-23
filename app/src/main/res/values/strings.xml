@@ -49,6 +49,19 @@
     <string name="error_server">%1$s could not do that (error %2$d).</string>
     <string name="error_transfer">The file changed or arrived damaged, so nothing was kept. Try again.</string>
 
+    <string name="encrypted_row">Encrypted</string>
+    <string name="encrypted_workspace">This workspace is encrypted. Open it in the browser.</string>
+    <string name="encrypted_server">This server stores only encrypted files. This app cannot open them yet. Use %1$s in the browser.</string>
+    <string name="marks_damaged">The list of encrypted workspaces on this phone is damaged, so the app opens and sends no files. Unlink this phone in Settings, then link it again. Nothing on the server is lost.</string>
+    <!-- In a toast, which shows two lines. -->
+    <string name="error_marks_damaged">Link this phone again: its list of encrypted workspaces is damaged. Nothing on the server is lost.</string>
+    <string name="error_mark_not_kept">A workspace is encrypted, but this phone could not note that, so the app stopped. Free some space and try again.</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="open_browser">Open in the browser</string>
+    <!-- In a toast, which shows two lines: the reason first, the file name last. -->
+    <string name="upload_encrypted_workspace">Not uploaded, because the workspace is encrypted: %1$s</string>
+    <string name="upload_encrypted_server">Not uploaded, because the server stores only encrypted files: %1$s</string>
+
     <string name="link_title">Link this phone</string>
     <string name="link_body">On a computer, open %1$s and go to Settings, Phones &amp; apps, Link a phone. Then scan the code it shows.</string>
     <string name="link_signed_out_title">Signed out</string>

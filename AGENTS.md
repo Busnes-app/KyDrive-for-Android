@@ -155,6 +155,9 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
   `LinkUriFuzzTest` covers the QR link parser, the first untrusted input.
 - `VerdictTest` covers which server answers may delete anything, the 24-hour outage pause and
   saves over an existing file; `SessionStoreTest` covers what each ending of a link deletes.
+- `EncryptedTest` records every byte sent while each call on files meets an encrypted workspace or
+  server, with marked names and content, and fails for a new `Drive` call that takes no
+  `PlainWorkspace`; `EncryptedRulesTest` keeps `Session.drive` and `Drive.plain` the only ways in.
 - `PinnedTlsTest` runs `Api` against a local HTTPS server whose CA only the test trusts and
   proves a wrong leaf fails the handshake with nothing sent, and the rollover rules end to end.
 - `checkExportedComponents<Variant>` fails unless the merged manifest exports exactly

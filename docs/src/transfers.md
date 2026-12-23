@@ -49,6 +49,8 @@ stored on the server.
 - **Permission denied:** refresh and check your workspace access with its owner.
 - **Changed on the server/name taken:** refresh; do not assume a retry may overwrite
   someone else's version.
+- **The workspace is encrypted:** nothing was uploaded, and the file on your phone is
+  unchanged. Upload it in the browser. The app does not try again on its own.
 - **Network lost or app stopped:** reconnect, refresh and verify the server/destination
   before repeating the transfer.
 

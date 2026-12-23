@@ -5,11 +5,18 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import org.json.JSONObject
+import org.kysecurity.drive.core.DamagedMarks
+import org.kysecurity.drive.core.Drive
+import org.kysecurity.drive.core.Marks
 import org.kysecurity.drive.core.PinStore
 import org.kysecurity.drive.core.TlsPin
+import org.kysecurity.drive.core.UnkeptMark
+import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.lock.Lock
 import java.io.File
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -23,12 +30,25 @@ import javax.crypto.spec.GCMParameterSpec
  * A linked phone: the server, the device token, the account it belongs to, the alias of its
  * signing key ([DeviceSigningKey]; empty for a phone linked before signing) and its TLS [pin]
  * (null for a phone linked before pinning: its next 2xx answer pins the leaf it came over).
+ * [marks]: this phone keeps a list of what is encrypted ([SessionStore.marks]).
  */
-data class Session(val origin: String, val token: String, val userId: String, val user: String, val device: String, val keyAlias: String = "", val pin: TlsPin? = null) {
+data class Session(val origin: String, val token: String, val userId: String, val user: String, val device: String, val keyAlias: String = "", val pin: TlsPin? = null, val marks: Boolean = false) {
     val host: String get() = origin.removePrefix("https://")
 
     /** A key the session names but the Keystore lost signs nothing, and the server refuses the token. */
     fun api(context: Context) = driveApi(origin, token, keyAlias.takeIf { it.isNotEmpty() }?.let { DeviceSigningKey.load(it) }, SessionStore(context).pins(token))
+
+    /** The only way the app builds a [Drive]: with what this phone has seen as encrypted. */
+    fun drive(context: Context) = Drive(api(context), SessionStore(context).marks(this))
+}
+
+/**
+ * Every server of the hosted service, staging too, stores only encrypted files, whatever it answers.
+ * Only the store reviewers' demo server holds readable samples.
+ */
+internal fun alwaysEncrypted(origin: String, review: String = BuildConfig.REVIEW_APP_ORIGIN): Boolean {
+    val host = runCatching { java.net.URI(origin).host }.getOrNull()?.lowercase()?.trimEnd('.') ?: return false
+    return (host == "krotri.app" || host.endsWith(".krotri.app")) && origin.removeSuffix(":443") != review
 }
 
 /** What [SessionStore.revoke] did. */
@@ -90,6 +110,13 @@ class SessionStore internal constructor(
     /** A confirmed revocation that isn't carried out yet: [digest] of its link's token, and its wipe flag. */
     private val record = File(dir, "revoked")
 
+    /**
+     * What was seen as encrypted, a [digest] per line: no server, workspace or name. The last line is
+     * the [digest] of the others, so a damaged file stops the caller instead of losing marks.
+     */
+    private val encrypted = File(dir, "encrypted")
+    private val encryptedNext = File(dir, "encrypted.tmp")
+
     fun load(): Session? = synchronized(LOCK) { read() }
 
     /** Whether a wipe has begun and isn't finished. [load] goes on with it. */
@@ -119,13 +146,15 @@ class SessionStore internal constructor(
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 1, IV))
             val json = JSONObject(cipher.doFinal(bytes, 1 + IV, bytes.size - 1 - IV).toString(Charsets.UTF_8))
             val pin = json.optString("pin").takeIf { it.isNotEmpty() }?.let { TlsPin(it, json.optString("identity_key").ifEmpty { null }, json.optLong("pin_issued_at")) }
-            Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin)
+            Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin, json.optBoolean("marks"))
         }.onSuccess { cached = it }.getOrNull()
 
     /** Stores [s]. Only a new link, [linking], may replace a session key the Keystore can no longer use. */
-    fun save(s: Session, linking: Boolean = false): Unit = synchronized(LOCK) {
+    fun save(session: Session, linking: Boolean = false): Unit = synchronized(LOCK) {
+        // The note that a list exists is never lost to a caller that held the session before it was made.
+        val s = session.copy(marks = session.marks || encrypted.exists() || encryptedNext.exists() || cached?.let { it.token == session.token && it.marks } == true)
         if (wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
-        val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias)
+        val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias).put("marks", s.marks)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
         val cipher = try {
             sealing(keys.get() ?: keys.create())
@@ -159,6 +188,82 @@ class SessionStore internal constructor(
     }
 
     /**
+     * What this phone has seen as encrypted on [s]'s server. The hosted service is always marked,
+     * whatever it answers. A mark survives a new link to the same server and goes with a [wipe]; like
+     * [pins], it is added only while [s] is the stored session, so a late answer leaves nothing
+     * behind a wipe.
+     */
+    fun marks(s: Session): Marks = object : Marks {
+        private fun line(id: String) = digest("${s.origin}\n$id")
+
+        /** A new list that was being written when the app or the phone stopped counts, and is put in place. */
+        private fun seen(): List<String> = when {
+            encryptedNext.exists() -> read(encryptedNext).also { onThisPhone(::replace) }
+            encrypted.exists() -> read(encrypted)
+            this@SessionStore.read()?.marks == true -> throw DamagedMarks() // there was one
+            else -> emptyList()
+        }
+
+        /**
+         * Notes in the session that a list exists, after the list itself: from now on a missing one is
+         * damage. When the Keystore cannot do it now, the next mark or save does.
+         */
+        private fun note(stored: Session?) {
+            if (stored != null && !stored.marks) runCatching { save(stored.copy(marks = true)) }
+        }
+
+        private fun read(list: File): List<String> {
+            val lines = onThisPhone { list.readLines() }
+            val marks = lines.dropLast(1)
+            if (marks.isEmpty() || lines.last() != digest(marks.joinToString("\n"))) throw DamagedMarks()
+            return marks
+        }
+
+        private fun replace() {
+            if (!encryptedNext.renameTo(encrypted)) throw IOException("could not store what is encrypted")
+            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) } // a power cut must not undo the rename
+        }
+
+        override fun has(id: String): Boolean = synchronized(LOCK) {
+            if (id == Marks.SERVER && alwaysEncrypted(s.origin)) return true
+            val seen = seen()
+            if (unkept.isNotEmpty()) store(seen)
+            line(id) in seen()
+        }
+
+        override fun add(id: String): Unit = synchronized(LOCK) {
+            val seen = seen()
+            val stored = this@SessionStore.read()
+            if (line(id) !in seen) {
+                if (stored?.token != s.token) throw IOException("the session has ended")
+                unkept += line(id)
+            }
+            if (unkept.isNotEmpty()) store(seen)
+            note(stored)
+        }
+
+        /** Adds what is [unkept] to the list. While that fails, every question about a mark fails too. */
+        private fun store(seen: List<String>) {
+            val marks = (seen + (unkept - seen.toSet())).joinToString("\n")
+            try {
+                try {
+                    encryptedNext.outputStream().use {
+                        it.write("$marks\n${digest(marks)}".toByteArray())
+                        it.fd.sync() // a power cut must not leave an empty file behind the rename
+                    }
+                } catch (e: IOException) {
+                    encryptedNext.delete() // a full disk must not look like a damaged list
+                    throw e
+                }
+                replace()
+            } catch (e: IOException) {
+                throw UnkeptMark(e)
+            }
+            unkept.clear()
+        }
+    }
+
+    /**
      * Ends the link after a confirmed revocation, but only while [token]'s session is still the
      * stored one: a late answer about an old link never touches its replacement. Without [wipe]
      * only the session, its key and its signing key go; every other key and file stays.
@@ -187,6 +292,8 @@ class SessionStore internal constructor(
         return runCatching {
             // The signing key goes first: without it, a session file that stays can't be used.
             if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
+            // The note goes with the session. An empty list says "damaged" to the next link.
+            if (s.marks && !encryptedNext.exists()) encrypted.createNewFile()
             check(file.delete()) { "could not delete the session" }
             cached = null
             // A sealing key left without a file is harmless: the next link reuses or replaces it.
@@ -207,7 +314,7 @@ class SessionStore internal constructor(
         JSONObject(record.readText()).let { Revoked(it.getString("link"), it.getBoolean("wipe")) }
     }.getOrNull()
 
-    /** Names a link without its token. */
+    /** Names a link without its token, or a workspace without its ID. */
     private fun digest(token: String) = MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
 
     /**
@@ -220,6 +327,7 @@ class SessionStore internal constructor(
      */
     fun wipe(): Boolean = synchronized(LOCK) {
         cached = null
+        unkept.clear()
         runCatching { marker.createNewFile() } // tried again below if anything is left
         closeFiles()
         runCatching(forgetApp)
@@ -237,6 +345,9 @@ class SessionStore internal constructor(
 
         /** The session last read or written, so a request reads its pin without a Keystore decrypt. */
         @Volatile internal var cached: Session? = null
+
+        /** Marks met but not stored yet, as lines of the list. They stop every use of files until they are, or this process ends. */
+        internal val unkept = mutableSetOf<String>()
 
         internal const val ALIAS = "session"
         private const val TRANSFORM = "AES/GCM/NoPadding"

@@ -56,6 +56,18 @@
   Only a success ends a pause or an outage: after a 403, a 404 or a plain 401 the app asks the device
   route, and its yes ends the outage.
   It counts from when the server's answer is complete, not from the end of a save's local copy.
+- Encrypted workspaces and servers get no readable name, file or content (owner, 2026-12-23). Every
+  call on files takes a `PlainWorkspace` (`core/PlainWorkspace.kt`), and only `Drive.plain` makes one,
+  from a fresh `vault` and `e2e_only` and from the marks this phone kept (`SessionStore.marks`: hashes
+  in `noBackupFilesDir/encrypted`, closed by a checksum line; `encrypted.tmp` is a write that was interrupted and counts when whole; a
+  damaged one, or none although the session notes `marks`, is `DamagedMarks`, which stops every call until a new link). Call it inside the action, never earlier: a mark may appear in
+  between. A mark is never taken back; only a wipe deletes it. `BuildConfig.HOSTED_SERVER` is always
+  marked. `Encrypted` is not an `IOException`: it starts no outage, and nothing retries it.
+  `Session.drive` is the only way the app builds a `Drive`. Photo backup, share-in, offline copies and a
+  DocumentsProvider, once built, take the same type: queued work for an encrypted workspace ends
+  with a message and leaves the phone's file alone, a backup that points to one switches itself off
+  and says so once, and a DocumentsProvider leaves the workspace out of its roots. No text may claim
+  such a file was uploaded or backed up.
 - Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token,
   with a marker that resumes a wipe after a crash. The marker goes only once no key and no file is
   left; until then `load` gives no session and no new link is stored. A session that cannot be read is kept;
