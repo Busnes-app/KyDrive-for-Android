@@ -26,8 +26,8 @@ The app asks the server before it opens a folder, adds or changes something, and
 names and no files to a workspace that is encrypted by then. Only an empty workspace can
 become encrypted. If that happens in the moment after the question, the name of a new folder
 or file may still be on its way. During a long upload the app asks again before each further
-piece of 8 MB, so one piece may still be on its way. The app then stops, cancels the upload on
-the server and says that the file was not uploaded. Once this phone has seen a workspace or a
+piece of 8 MB, so one piece may still be on its way. The app then stops, tries to cancel the
+upload on the server and says that the file was not uploaded. Once this phone has seen a workspace or a
 server as encrypted, it keeps to that, even if the server later stops saying so. Unlinking the
 phone in Settings ends it.
 

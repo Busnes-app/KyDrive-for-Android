@@ -14,6 +14,7 @@ import org.junit.rules.TemporaryFolder
 import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.LocalError
 import org.kysecurity.drive.core.Marks
+import org.kysecurity.drive.core.UnkeptMark
 import java.io.File
 import java.io.IOException
 import java.security.KeyStoreException
@@ -74,6 +75,7 @@ class SessionStoreTest {
     @After
     fun reset() {
         SessionStore.cached = null
+        SessionStore.unkept.clear()
     }
 
     private fun assertNothingDeleted() {
@@ -391,6 +393,49 @@ class SessionStoreTest {
         assertTrue(store.wipe())
         store.save(session, linking = true)
         assertFalse(store.marks(session).has("w1"))
+    }
+
+    @Test
+    fun aMarkThatCannotBeStoredStopsEverythingUntilItIs() {
+        val dir = checkNotNull(sealed.parentFile)
+        for (before in listOf(emptyList(), listOf("w1"))) {
+            for (id in before) store.marks(session).add(id)
+            dir.setWritable(false)
+            assumeTrue(!dir.canWrite()) // root writes anyway
+            try {
+                assertThrows(UnkeptMark::class.java) { store.marks(session).add("w$before") }
+                // The server says nothing any more, and another screen asks: still not forgotten.
+                assertThrows(UnkeptMark::class.java) { store.marks(session).has("w$before") }
+                assertThrows(UnkeptMark::class.java) { store.marks(session).has("w9") }
+            } finally {
+                dir.setWritable(true)
+            }
+            assertFalse(store.marks(session).has("w9")) // there is space again
+            SessionStore.cached = null
+            assertTrue((before + "w$before").all { store.marks(session).has(it) })
+        }
+        dir.setWritable(false)
+        assertThrows(UnkeptMark::class.java) { store.marks(session).add("w5") }
+        dir.setWritable(true)
+        assertTrue(store.wipe())
+        store.save(session, linking = true)
+        assertFalse("an erase takes it too", store.marks(session).has("w5"))
+    }
+
+    @Test
+    fun aListLostBeforeTheLinkEndedIsStillDamageToTheNextLink() {
+        val list = File(sealed.parentFile, "encrypted")
+        store.marks(session).add("w1")
+        list.delete()
+        assertEquals(Ending.DONE, store.revoke("kyd_1", wipe = false))
+        val next = session.copy(token = "kyd_2")
+        store.save(next, linking = true)
+        SessionStore.cached = null
+        assertThrows(DamagedMarks::class.java) { store.marks(next).has("w1") }
+        assertThrows(DamagedMarks::class.java) { store.marks(next).add("w2") }
+        assertTrue(store.wipe())
+        store.save(next, linking = true)
+        assertFalse(store.marks(next).has("w1"))
     }
 
     @Test

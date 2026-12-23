@@ -68,10 +68,8 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
 
     private fun keep(id: String) = try {
         marks.add(id)
-    } catch (e: DamagedMarks) {
-        throw e
     } catch (e: LocalError) {
-        throw UnkeptMark(e)
+        throw if (e is DamagedMarks || e is UnkeptMark) e else UnkeptMark(e)
     }
 
     /**
@@ -118,7 +116,13 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
         } catch (e: ApiError) {
             val server = e.status == 403 && e.reason == "e2e_only"
             if (!server && !(e.status == 409 && e.code == BOUND)) throw e
-            runCatching { marks.add(if (server) Marks.SERVER else id) } // refused, also if it cannot be kept
+            try {
+                keep(if (server) Marks.SERVER else id)
+            } catch (e: LocalError) {
+                throw e // the person must know that this phone could not note it
+            } catch (_: IOException) {
+                // The link has ended meanwhile. The refusal stands.
+            }
             throw Encrypted(server)
         }
     }

@@ -10,6 +10,7 @@ import org.kysecurity.drive.core.Drive
 import org.kysecurity.drive.core.Marks
 import org.kysecurity.drive.core.PinStore
 import org.kysecurity.drive.core.TlsPin
+import org.kysecurity.drive.core.UnkeptMark
 import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.lock.Lock
 import java.io.File
@@ -194,6 +195,7 @@ class SessionStore internal constructor(
      */
     fun marks(s: Session): Marks = object : Marks {
         private fun line(id: String) = digest("${s.origin}\n$id")
+
         /** A new list that was being written when the app or the phone stopped counts, and is put in place. */
         private fun seen(): List<String> = when {
             encryptedNext.exists() -> read(encryptedNext).also { onThisPhone(::replace) }
@@ -223,16 +225,27 @@ class SessionStore internal constructor(
         }
 
         override fun has(id: String): Boolean = synchronized(LOCK) {
-            (id == Marks.SERVER && alwaysEncrypted(s.origin)) || line(id) in seen()
+            if (id == Marks.SERVER && alwaysEncrypted(s.origin)) return true
+            val seen = seen()
+            if (unkept.isNotEmpty()) store(seen)
+            line(id) in seen()
         }
 
         override fun add(id: String): Unit = synchronized(LOCK) {
             val seen = seen()
             val stored = this@SessionStore.read()
-            if (line(id) in seen) return note(stored)
-            if (stored?.token != s.token) throw IOException("the session has ended")
-            val marks = (seen + line(id)).joinToString("\n")
-            onThisPhone {
+            if (line(id) !in seen) {
+                if (stored?.token != s.token) throw IOException("the session has ended")
+                unkept += line(id)
+            }
+            if (unkept.isNotEmpty()) store(seen)
+            note(stored)
+        }
+
+        /** Adds what is [unkept] to the list. While that fails, every question about a mark fails too. */
+        private fun store(seen: List<String>) {
+            val marks = (seen + (unkept - seen.toSet())).joinToString("\n")
+            try {
                 try {
                     encryptedNext.outputStream().use {
                         it.write("$marks\n${digest(marks)}".toByteArray())
@@ -243,8 +256,10 @@ class SessionStore internal constructor(
                     throw e
                 }
                 replace()
+            } catch (e: IOException) {
+                throw UnkeptMark(e)
             }
-            note(stored)
+            unkept.clear()
         }
     }
 
@@ -277,6 +292,8 @@ class SessionStore internal constructor(
         return runCatching {
             // The signing key goes first: without it, a session file that stays can't be used.
             if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
+            // The note goes with the session. An empty list says "damaged" to the next link.
+            if (s.marks && !encryptedNext.exists()) encrypted.createNewFile()
             check(file.delete()) { "could not delete the session" }
             cached = null
             // A sealing key left without a file is harmless: the next link reuses or replaces it.
@@ -310,6 +327,7 @@ class SessionStore internal constructor(
      */
     fun wipe(): Boolean = synchronized(LOCK) {
         cached = null
+        unkept.clear()
         runCatching { marker.createNewFile() } // tried again below if anything is left
         closeFiles()
         runCatching(forgetApp)
@@ -327,6 +345,9 @@ class SessionStore internal constructor(
 
         /** The session last read or written, so a request reads its pin without a Keystore decrypt. */
         @Volatile internal var cached: Session? = null
+
+        /** Marks met but not stored yet, as lines of the list. They stop every use of files until they are, or this process ends. */
+        internal val unkept = mutableSetOf<String>()
 
         internal const val ALIAS = "session"
         private const val TRANSFORM = "AES/GCM/NoPadding"

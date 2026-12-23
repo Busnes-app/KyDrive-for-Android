@@ -307,8 +307,9 @@ class EncryptedTest {
     fun aRefusalThatCannotBeKeptIsStillNotTriedAgain() {
         special["PUT /api/drive/upload-sessions/"] = 403 to """{"error":"x","code":"e2e_only"}"""
         val d = Drive(api, failingMarks()) {}
-        assertThrows(Encrypted::class.java) { d.upload(d.plain("w1"), "", "n", 3, null, "abc".byteInputStream()) }
+        assertThrows(UnkeptMark::class.java) { d.upload(d.plain("w1"), "", "n", 3, null, "abc".byteInputStream()) }
         assertEquals(1, lines.count { it.startsWith("PUT") })
+        assertEquals("DELETE /api/drive/upload-sessions/s1", lines.last())
     }
 
     @Test
