@@ -5,8 +5,11 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import org.json.JSONObject
+import org.kysecurity.drive.core.Drive
+import org.kysecurity.drive.core.Marks
 import org.kysecurity.drive.core.PinStore
 import org.kysecurity.drive.core.TlsPin
+import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.lock.Lock
 import java.io.File
 import java.io.IOException
@@ -29,6 +32,9 @@ data class Session(val origin: String, val token: String, val userId: String, va
 
     /** A key the session names but the Keystore lost signs nothing, and the server refuses the token. */
     fun api(context: Context) = driveApi(origin, token, keyAlias.takeIf { it.isNotEmpty() }?.let { DeviceSigningKey.load(it) }, SessionStore(context).pins(token))
+
+    /** The only way the app builds a [Drive]: with what this phone has seen as encrypted. */
+    fun drive(context: Context) = Drive(api(context), SessionStore(context).marks(this))
 }
 
 /** What [SessionStore.revoke] did. */
@@ -89,6 +95,9 @@ class SessionStore internal constructor(
 
     /** A confirmed revocation that isn't carried out yet: [digest] of its link's token, and its wipe flag. */
     private val record = File(dir, "revoked")
+
+    /** What was seen as encrypted, a [digest] per line: no server, workspace or name. */
+    private val encrypted = File(dir, "encrypted")
 
     fun load(): Session? = synchronized(LOCK) { read() }
 
@@ -159,6 +168,35 @@ class SessionStore internal constructor(
     }
 
     /**
+     * What this phone has seen as encrypted on [s]'s server. The hosted service is always marked,
+     * whatever it answers. A mark survives a new link to the same server and goes with a [wipe]; like
+     * [pins], it is added only while [s] is the stored session, so a late answer leaves nothing
+     * behind a wipe.
+     */
+    fun marks(s: Session): Marks = object : Marks {
+        private fun line(id: String) = digest("${s.origin}\n$id")
+        private fun seen() = onThisPhone { if (encrypted.exists()) encrypted.readLines() else emptyList() }
+
+        override fun has(id: String): Boolean = synchronized(LOCK) {
+            (id == Marks.SERVER && s.origin.removeSuffix(":443") == BuildConfig.HOSTED_SERVER) || line(id) in seen()
+        }
+
+        override fun add(id: String): Unit = synchronized(LOCK) {
+            val seen = seen()
+            if (line(id) in seen) return
+            if (read()?.token != s.token) throw IOException("the session has ended")
+            onThisPhone {
+                val tmp = File(dir, "encrypted.tmp")
+                tmp.outputStream().use {
+                    it.write((seen + line(id)).joinToString("\n").toByteArray())
+                    it.fd.sync() // a power cut must not leave an empty file behind the rename
+                }
+                if (!tmp.renameTo(encrypted)) throw IOException("could not store what is encrypted")
+            }
+        }
+    }
+
+    /**
      * Ends the link after a confirmed revocation, but only while [token]'s session is still the
      * stored one: a late answer about an old link never touches its replacement. Without [wipe]
      * only the session, its key and its signing key go; every other key and file stays.
@@ -207,7 +245,7 @@ class SessionStore internal constructor(
         JSONObject(record.readText()).let { Revoked(it.getString("link"), it.getBoolean("wipe")) }
     }.getOrNull()
 
-    /** Names a link without its token. */
+    /** Names a link without its token, or a workspace without its ID. */
     private fun digest(token: String) = MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
 
     /**

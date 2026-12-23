@@ -76,7 +76,8 @@ class RowAdapter(
         val c = h.itemView.context
         h.name.text = row.name
         val (icon, detail) = when (row) {
-            is Row.Space -> R.drawable.ic_workspace to c.getString(roleText(row.workspace.role))
+            is Row.Space ->
+                if (row.workspace.encrypted) R.drawable.ic_lock to c.getString(R.string.encrypted_row) else R.drawable.ic_workspace to c.getString(roleText(row.workspace.role))
             is Row.Dir -> R.drawable.ic_folder to ""
             is Row.Doc -> R.drawable.ic_file to listOf(Formatter.formatShortFileSize(c, row.file.size), row.file.modified.take(10)).filter { it.isNotEmpty() }.joinToString(" · ")
             is Row.Direct -> (if (row.item.kind == "folder") R.drawable.ic_folder else R.drawable.ic_file) to

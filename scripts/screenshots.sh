@@ -195,6 +195,16 @@ for form in phone tablet; do
     scripts/screenshot-server.sh resume "$server"
     tap "Try again"
     shot active-again "Budget 2026.xlsx"
+    # An encrypted workspace, then a server that stores nothing else. Last: the phone remembers both.
+    scripts/screenshot-server.sh encrypt "$server"
+    tap Shared
+    shot shared-encrypted "Board"
+    tap Board
+    shot encrypted-workspace "This workspace is encrypted"
+    scripts/screenshot-server.sh encrypt "$server" server
+    tap Files
+    shot encrypted-server "This server stores only encrypted files"
+    scripts/screenshot-server.sh resume "$server"
   done
 
   "$adb" -s "$serial" emu kill > /dev/null || true

@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kysecurity.drive.core.ApiError
 import org.kysecurity.drive.core.Drive
+import org.kysecurity.drive.core.Encrypted
 import org.kysecurity.drive.core.FileItem
 import org.kysecurity.drive.core.Folder
 import org.kysecurity.drive.core.Item
@@ -37,6 +38,7 @@ import org.kysecurity.drive.core.MemoryPins
 import org.kysecurity.drive.core.ReviewExchangeResult
 import org.kysecurity.drive.core.ReviewFailure
 import org.kysecurity.drive.core.ReviewPairing
+import org.kysecurity.drive.core.SharedItem
 import org.kysecurity.drive.core.TlsPin
 import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
@@ -53,6 +55,8 @@ class MainActivity : SecureActivity() {
     /** Why access is paused, or null. A paused phone keeps its link and tries again on every load. */
     private var paused: Verdict? = null
     private var linking = false
+    /** Why the place on screen shows no files although the server answered, or null. */
+    private var encrypted: Encrypted? = null
 
     /**
      * A folder on screen. [workspace] is null for the Shared root; [direct] lists through the
@@ -102,6 +106,7 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.scan).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
         findViewById<View>(R.id.scan_secondary).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
         findViewById<View>(R.id.retry).setOnClickListener { load() }
+        findViewById<View>(R.id.open_browser).setOnClickListener { session?.let { s -> browse(s.origin) } }
         findViewById<View>(R.id.try_demo).setOnClickListener { startDemoMode() }
         findViewById<View>(R.id.up).setOnClickListener { up() }
         findViewById<View>(R.id.more).setOnClickListener { more() }
@@ -117,6 +122,7 @@ class MainActivity : SecureActivity() {
         if (BuildConfig.ALLOW_SCREENSHOTS && savedInstanceState == null) intent.getStringExtra("screenshot_link")?.let(::scanned)
         findViewById<NavigationBarView>(R.id.nav).setOnItemSelectedListener {
             tab = it.itemId
+            encrypted = null
             render()
             load()
             true
@@ -158,6 +164,12 @@ class MainActivity : SecureActivity() {
 
     private var keyAsked = false
 
+    /** A load the server answered: its [place], and the [rows] or why there are none. */
+    private class Loaded(val place: Place?, val rows: List<Row>, val encrypted: Encrypted?)
+
+    private fun backend(s: Session?, demo: Boolean): DriveBackend =
+        if (demo) DemoMode.backend() ?: throw IOException("demo ended") else RealDriveBackend(checkNotNull(s).drive(this))
+
     private fun load() {
         val s = session
         val demo = demoActive
@@ -169,39 +181,40 @@ class MainActivity : SecureActivity() {
         loadJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val d: DriveBackend = if (demo) {
-                        DemoMode.backend() ?: throw IOException("demo ended")
-                    } else {
-                        val activeSession = checkNotNull(s)
-                        val api = activeSession.api(this@MainActivity)
-                        // A phone linked before pinning learns the server's identity key here, over its pinned leaf.
-                        if (!keyAsked && activeSession.pin?.identityKey == null) api.account().also { keyAsked = true }
-                        RealDriveBackend(Drive(api))
+                    val d = backend(s, demo)
+                    // A phone linked before pinning learns the server's identity key here, over its pinned leaf.
+                    if (s != null && !demo && !keyAsked && s.pin?.identityKey == null) s.api(this@MainActivity).account().also { keyAsked = true }
+                    var p = place
+                    try {
+                        val at = p ?: Place(getString(R.string.my_files), if (forTab == R.id.nav_files) d.personal() else null).also { p = it }
+                        Loaded(at, fetch(d, at), null)
+                    } catch (e: Encrypted) {
+                        Loaded(p, emptyList(), e)
                     }
-                    val p = place ?: Place(getString(R.string.my_files), if (forTab == R.id.nav_files) d.personal() else null)
-                    p to fetch(d, p)
                 }
             }
             setLoading(false)
             if (session != s || demoActive != demo || tab != forTab) return@launch
-            result.onSuccess { (p, rows) ->
+            result.onSuccess { loaded ->
                 paused = null
                 outageClock(this@MainActivity).answered()
-                if (place == null) stack += if (forTab == R.id.nav_files) p else p.copy(title = getString(R.string.nav_shared))
-                adapter.rows = rows
+                encrypted = loaded.encrypted
+                if (place == null && loaded.place != null) stack += if (forTab == R.id.nav_files) loaded.place else loaded.place.copy(title = getString(R.string.nav_shared))
+                adapter.rows = loaded.rows
                 render()
             }.onFailure { if (s != null) failed(s, it) }
         }
     }
 
     private fun fetch(d: DriveBackend, p: Place): List<Row> {
-        val ws = p.workspace ?: return Row.sorted(
-            d.workspaces().filter { it.kind == "shared" }.map { Row.Space(it) } + d.sharedWithMe().map { Row.Direct(it) },
+        val seen = p.workspace ?: return Row.sorted(
+            d.workspaces().also { d.requireReadable() }.filter { it.kind == "shared" }.map { Row.Space(it) } + d.sharedWithMe().map { Row.Direct(it) },
         )
+        val ws = d.plain(seen.id)
         val listing = when {
-            p.trash -> d.list(ws.id, "", trashed = true)
-            p.direct -> d.children(p.folder)
-            else -> d.list(ws.id, p.folder)
+            p.trash -> d.list(ws, "", trashed = true)
+            p.direct -> d.children(ws, p.folder)
+            else -> d.list(ws, p.folder)
         }
         return Row.sorted(listing.folders.map { Row.Dir(it) } + listing.files.map { Row.Doc(it) })
     }
@@ -216,13 +229,14 @@ class MainActivity : SecureActivity() {
             is Row.Direct -> {
                 val item = row.item
                 val ws = Workspace(item.workspace, item.workspaceName, "shared", item.role, 0)
-                if (item.kind == "folder") enter(Place(item.name, ws, item.id, direct = true)) else fileThen(item.id, ::view)
+                if (item.kind == "folder") enter(Place(item.name, ws, item.id, direct = true)) else fileThen(item, ::view)
             }
         }
     }
 
     private fun enter(p: Place) {
         stack += p
+        encrypted = null
         adapter.rows = emptyList()
         render()
         load()
@@ -231,6 +245,7 @@ class MainActivity : SecureActivity() {
     private fun up() {
         if (stack.size < 2) return
         stack.removeAt(stack.lastIndex)
+        encrypted = null
         adapter.rows = emptyList()
         render()
         load()
@@ -258,14 +273,14 @@ class MainActivity : SecureActivity() {
     }
 
     /** A directly shared file is listed without its revision and digest; fetch them first. */
-    private fun fileThen(id: String, then: (FileItem) -> Unit) {
+    private fun fileThen(item: SharedItem, then: (FileItem) -> Unit) {
         if (demoActive) {
-            DemoMode.backend()?.file(id)?.let(then)
+            DemoMode.backend()?.let { then(it.file(it.plain(item.workspace), item.id)) }
             return
         }
         val s = session ?: return
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) { runCatching { Drive(s.api(this@MainActivity)).file(id) } }
+            withContext(Dispatchers.IO) { runCatching { s.drive(this@MainActivity).let { it.file(it.plain(item.workspace), item.id) } } }
                 .onSuccess(then).onFailure { failed(s, it) }
         }
     }
@@ -288,7 +303,7 @@ class MainActivity : SecureActivity() {
                 }
                 is Row.Direct -> {
                     choices += R.string.open to { open(row) }
-                    if (row.item.kind == "file") choices += R.string.save_to_device to { fileThen(row.item.id, ::saveAs) }
+                    if (row.item.kind == "file") choices += R.string.save_to_device to { fileThen(row.item, ::saveAs) }
                 }
                 else -> choices += R.string.open to { open(row) }
             }
@@ -343,12 +358,7 @@ class MainActivity : SecureActivity() {
             }
             dialog.dismiss()
             mutate(s) {
-                val d: DriveBackend = if (demo) {
-                    DemoMode.backend() ?: throw IOException("demo ended")
-                } else {
-                    RealDriveBackend(Drive(checkNotNull(s).api(this@MainActivity)))
-                }
-                done(d, name)
+                done(backend(s, demo), name)
             }
         }
     }
@@ -356,14 +366,15 @@ class MainActivity : SecureActivity() {
     private fun newFolder() {
         val p = stack.lastOrNull() ?: return
         val ws = p.workspace ?: return
-        askName(R.string.new_folder, "") { d, name -> d.addFolder(ws.id, p.folder, name) }
+        askName(R.string.new_folder, "") { d, name -> d.addFolder(d.plain(ws.id), p.folder, name) }
     }
 
     private fun rename(item: Item) {
         askName(R.string.rename, item.name) { d, name ->
+            val ws = d.plain(item.workspace)
             when (item) {
-                is FileItem -> d.renameFile(item, name)
-                is Folder -> d.renameFolder(item, name)
+                is FileItem -> d.renameFile(ws, item, name)
+                is Folder -> d.renameFolder(ws, item, name)
             }
         }
     }
@@ -373,12 +384,8 @@ class MainActivity : SecureActivity() {
         val demo = demoActive
         if (s == null && !demo) return
         mutate(s, if (trashed) getString(R.string.moved_to_trash, item.name) else getString(R.string.restored, item.name), undo = if (trashed) ({ trash(item, false) }) else null) {
-            val d: DriveBackend = if (demo) {
-                DemoMode.backend() ?: throw IOException("demo ended")
-            } else {
-                RealDriveBackend(Drive(checkNotNull(s).api(this@MainActivity)))
-            }
-            d.trash(item, trashed)
+            val d = backend(s, demo)
+            d.trash(d.plain(item.workspace), item, trashed)
         }
     }
 
@@ -429,9 +436,12 @@ class MainActivity : SecureActivity() {
             }
             snack(getString(R.string.uploading, name))
             val resolver = app.contentResolver
-            Work.run(app, s, getString(R.string.uploaded, name)) {
+            val refused = { e: Encrypted -> app.getString(if (e.server) R.string.upload_encrypted_server else R.string.upload_encrypted_workspace, name) }
+            Work.run(app, s, getString(R.string.uploaded, name), refused) {
+                val drive = s.drive(app)
+                val to = drive.plain(ws.id) // before the file is even opened
                 val input = onThisPhone { resolver.openInputStream(uri) ?: throw IOException("the picker's file is gone") }
-                Drive(s.api(app)).upload(ws.id, p.folder, name, size, null, input)
+                drive.upload(to, p.folder, name, size, null, input)
                 answered(app, s) // the upload's last call returned: the server's answer is complete
             }
         }
@@ -453,12 +463,14 @@ class MainActivity : SecureActivity() {
         val app = applicationContext
         val resolver = app.contentResolver
         Work.run(app, s, getString(R.string.saved, f.name)) {
+            val drive = s.drive(app)
+            val from = drive.plain(f.workspace)
             saveTo(
                 app.cacheDir,
                 open = { resolver.openOutputStream(uri, "wt") ?: throw IOException("the chosen place cannot be written") },
                 documentSize = { documentLength(resolver, uri) },
                 onServerAnswered = { answered(app, s) }, // the download finished: the server's answer is complete
-            ) { Drive(s.api(app)).download(f, it) }
+            ) { drive.download(from, f, it) }
         }
     }
 
@@ -486,6 +498,7 @@ class MainActivity : SecureActivity() {
         }
         render()
         snack(failure.text)
+        if (e is Encrypted) load() // the screen says it too
     }
 
     /**
@@ -497,6 +510,7 @@ class MainActivity : SecureActivity() {
         demoActive = demo && next == null
         paused = null
         stacks.clear()
+        encrypted = null
         loadJob?.cancel()
         adapter.rows = emptyList()
         saving = null
@@ -507,13 +521,16 @@ class MainActivity : SecureActivity() {
     private fun openHostedAccountSignIn() {
         val base = BuildConfig.HOSTED_SERVER.trimEnd('/')
         if (base.isEmpty()) return
-        val uri = Uri.parse("$base/api/sso/kysignon/login")
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
-            snack(getString(R.string.signin_account_opened))
-        } catch (_: ActivityNotFoundException) {
-            snack(getString(R.string.no_browser))
-        }
+        if (browse("$base/api/sso/kysignon/login")) snack(getString(R.string.signin_account_opened))
+    }
+
+    /** Opens [url] in the browser: the hosted service's sign-in, or the server this phone is linked to. */
+    private fun browse(url: String): Boolean = try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+        true
+    } catch (_: ActivityNotFoundException) {
+        snack(getString(R.string.no_browser))
+        false
     }
 
     private fun showEnterCodeDialog() {
@@ -662,7 +679,7 @@ class MainActivity : SecureActivity() {
     // ---- screen ----
 
     private fun setLoading(on: Boolean) {
-        findViewById<View>(R.id.loading).visibility = if (on && paused == null && adapter.rows.isEmpty()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.loading).visibility = if (on && paused == null && adapter.rows.isEmpty() && findViewById<View>(R.id.encrypted).visibility != View.VISIBLE) View.VISIBLE else View.GONE
     }
 
     private fun render() {
@@ -673,6 +690,7 @@ class MainActivity : SecureActivity() {
         // A stopped organization stops a new link too, so only trying again is offered.
         val canLink = !linked && !busy && paused != Verdict.INACTIVE
         val p = stack.lastOrNull()
+        val notice = (encrypted ?: if (p?.workspace?.encrypted == true) Encrypted(server = false) else null)?.takeIf { linked }
         fun View.shown(on: Boolean) { visibility = if (on) View.VISIBLE else View.GONE }
         findViewById<View>(R.id.link).shown(!linked)
         findViewById<View>(R.id.nav).shown(linked)
@@ -686,7 +704,7 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.linking).shown(!linked && busy)
         findViewById<View>(R.id.up).shown(linked && stack.size > 1)
         findViewById<View>(R.id.more).shown(linked && p != null)
-        findViewById<View>(R.id.add).shown(linked && p != null && p.workspace != null && p.writable && !p.trash)
+        findViewById<View>(R.id.add).shown(linked && p != null && p.workspace != null && p.writable && !p.trash && notice == null)
         back.isEnabled = linked && stack.size > 1
         findViewById<TextView>(R.id.title).text = when {
             !linked -> getString(R.string.brand_name)
@@ -695,7 +713,7 @@ class MainActivity : SecureActivity() {
             else -> getString(R.string.nav_shared)
         }
         val empty = findViewById<TextView>(R.id.empty)
-        empty.shown(linked && p != null && adapter.rows.isEmpty() && findViewById<View>(R.id.loading).visibility != View.VISIBLE)
+        empty.shown(linked && notice == null && p != null && adapter.rows.isEmpty() && findViewById<View>(R.id.loading).visibility != View.VISIBLE)
         empty.setText(
             when {
                 p?.trash == true -> R.string.empty_trash
@@ -703,6 +721,8 @@ class MainActivity : SecureActivity() {
                 else -> R.string.empty_folder
             },
         )
+        findViewById<View>(R.id.encrypted).shown(notice != null)
+        if (notice != null) findViewById<TextView>(R.id.encrypted_text).text = encryptedText(notice)
         findViewById<TextView>(R.id.link_title).text = when {
             paused == Verdict.OUTAGE -> getString(R.string.link_paused_title)
             paused == Verdict.INACTIVE -> getString(R.string.link_org_inactive_title)

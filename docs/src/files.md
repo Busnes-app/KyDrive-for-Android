@@ -15,6 +15,18 @@ Use **More options → Refresh** to reload the current listing. An empty persona
 says **This folder is empty**. An empty Shared list means there are no visible shared
 destinations for this account; ask the workspace owner about membership.
 
+## Encrypted workspaces
+
+This app cannot open encrypted files yet. An encrypted workspace has a lock in the **Shared**
+list. When you open it, the app says **This workspace is encrypted. Open it in the browser**,
+and **Open in the browser** opens your server's web page. Some servers store only encrypted
+files, Krotri Drive's own service among them. There the app says so instead of showing files.
+
+The app sends no file names and no files to an encrypted workspace. It asks the server before
+it opens a folder, adds or changes something. Once this phone has seen a workspace or a server
+as encrypted, it keeps to that, even if the server later stops saying so. Unlinking the phone
+in Settings ends it.
+
 ## Permissions
 
 | Label | What Android exposes |

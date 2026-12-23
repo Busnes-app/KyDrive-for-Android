@@ -10,6 +10,8 @@ import org.kysecurity.drive.core.FileItem
 import org.kysecurity.drive.core.Folder
 import org.kysecurity.drive.core.Item
 import org.kysecurity.drive.core.Listing
+import org.kysecurity.drive.core.MemoryMarks
+import org.kysecurity.drive.core.PlainWorkspace
 import org.kysecurity.drive.core.ReviewExchangeResult
 import org.kysecurity.drive.core.SharedItem
 import org.kysecurity.drive.core.Workspace
@@ -20,27 +22,31 @@ import java.util.concurrent.atomic.AtomicInteger
 interface DriveBackend {
     fun workspaces(): List<Workspace>
     fun personal(): Workspace
-    fun list(workspace: String, parent: String, trashed: Boolean = false): Listing
-    fun children(folder: String): Listing
+    fun requireReadable()
+    fun plain(id: String): PlainWorkspace
+    fun list(workspace: PlainWorkspace, parent: String, trashed: Boolean = false): Listing
+    fun children(workspace: PlainWorkspace, folder: String): Listing
     fun sharedWithMe(): List<SharedItem>
-    fun file(id: String): FileItem
-    fun addFolder(workspace: String, parent: String, name: String): Folder
-    fun renameFile(f: FileItem, name: String): FileItem
-    fun renameFolder(f: Folder, name: String): Folder
-    fun trash(item: Item, trashed: Boolean)
+    fun file(workspace: PlainWorkspace, id: String): FileItem
+    fun addFolder(workspace: PlainWorkspace, parent: String, name: String): Folder
+    fun renameFile(workspace: PlainWorkspace, f: FileItem, name: String): FileItem
+    fun renameFolder(workspace: PlainWorkspace, f: Folder, name: String): Folder
+    fun trash(workspace: PlainWorkspace, item: Item, trashed: Boolean)
 }
 
 class RealDriveBackend(private val drive: Drive) : DriveBackend {
     override fun workspaces() = drive.workspaces()
     override fun personal() = drive.personal()
-    override fun list(workspace: String, parent: String, trashed: Boolean) = drive.list(workspace, parent, trashed)
-    override fun children(folder: String) = drive.children(folder)
+    override fun requireReadable() = drive.requireReadable()
+    override fun plain(id: String) = drive.plain(id)
+    override fun list(workspace: PlainWorkspace, parent: String, trashed: Boolean) = drive.list(workspace, parent, trashed)
+    override fun children(workspace: PlainWorkspace, folder: String) = drive.children(workspace, folder)
     override fun sharedWithMe() = drive.sharedWithMe()
-    override fun file(id: String) = drive.file(id)
-    override fun addFolder(workspace: String, parent: String, name: String) = drive.addFolder(workspace, parent, name)
-    override fun renameFile(f: FileItem, name: String) = drive.renameFile(f, name)
-    override fun renameFolder(f: Folder, name: String) = drive.renameFolder(f, name)
-    override fun trash(item: Item, trashed: Boolean) = drive.trash(item, trashed)
+    override fun file(workspace: PlainWorkspace, id: String) = drive.file(workspace, id)
+    override fun addFolder(workspace: PlainWorkspace, parent: String, name: String) = drive.addFolder(workspace, parent, name)
+    override fun renameFile(workspace: PlainWorkspace, f: FileItem, name: String) = drive.renameFile(workspace, f, name)
+    override fun renameFolder(workspace: PlainWorkspace, f: Folder, name: String) = drive.renameFolder(workspace, f, name)
+    override fun trash(workspace: PlainWorkspace, item: Item, trashed: Boolean) = drive.trash(workspace, item, trashed)
 }
 
 /**
@@ -117,21 +123,26 @@ class DemoDrive(brandName: String = BuildConfig.BRAND_NAME) : DriveBackend {
 
     override fun personal(): Workspace = personalWs
 
-    override fun list(workspace: String, parent: String, trashed: Boolean): Listing = synchronized(lock) {
+    /** Nothing in the demo is encrypted, and nothing leaves the phone. */
+    override fun requireReadable() = Unit
+
+    override fun plain(id: String) = PlainWorkspace.of(id, MemoryMarks())
+
+    override fun list(workspace: PlainWorkspace, parent: String, trashed: Boolean): Listing = synchronized(lock) {
         if (trashed) {
             Listing(
-                folders = folders.filter { it.folder.workspace == workspace && it.trashed }.map { it.folder },
-                files = files.filter { it.file.workspace == workspace && it.trashed }.map { it.file },
+                folders = folders.filter { it.folder.workspace == workspace.id && it.trashed }.map { it.folder },
+                files = files.filter { it.file.workspace == workspace.id && it.trashed }.map { it.file },
             )
         } else {
             Listing(
-                folders = folders.filter { it.folder.workspace == workspace && !it.trashed && it.folder.parent == parent }.map { it.folder },
-                files = files.filter { it.file.workspace == workspace && !it.trashed && it.file.parent == parent }.map { it.file },
+                folders = folders.filter { it.folder.workspace == workspace.id && !it.trashed && it.folder.parent == parent }.map { it.folder },
+                files = files.filter { it.file.workspace == workspace.id && !it.trashed && it.file.parent == parent }.map { it.file },
             )
         }
     }
 
-    override fun children(folder: String): Listing = synchronized(lock) {
+    override fun children(workspace: PlainWorkspace, folder: String): Listing = synchronized(lock) {
         Listing(
             folders = folders.filter { !it.trashed && it.folder.parent == folder }.map { it.folder },
             files = files.filter { !it.trashed && it.file.parent == folder }.map { it.file },
@@ -143,7 +154,7 @@ class DemoDrive(brandName: String = BuildConfig.BRAND_NAME) : DriveBackend {
         SharedItem("file", "demo-f-handbook", financeWs.id, financeWs.name, "Handbook.pdf", "reader"),
     )
 
-    override fun file(id: String): FileItem = synchronized(lock) {
+    override fun file(workspace: PlainWorkspace, id: String): FileItem = synchronized(lock) {
         files.first { it.file.id == id }.file
     }
 
@@ -151,8 +162,8 @@ class DemoDrive(brandName: String = BuildConfig.BRAND_NAME) : DriveBackend {
         files.firstOrNull { it.file.id == id }?.content ?: "Offline demo preview."
     }
 
-    override fun addFolder(workspace: String, parent: String, name: String): Folder = synchronized(lock) {
-        val created = Folder("demo-dir-${nextId.incrementAndGet()}", workspace, parent, name)
+    override fun addFolder(workspace: PlainWorkspace, parent: String, name: String): Folder = synchronized(lock) {
+        val created = Folder("demo-dir-${nextId.incrementAndGet()}", workspace.id, parent, name)
         folders += FolderEntry(created)
         created
     }
@@ -164,21 +175,21 @@ class DemoDrive(brandName: String = BuildConfig.BRAND_NAME) : DriveBackend {
         created
     }
 
-    override fun renameFile(f: FileItem, name: String): FileItem = synchronized(lock) {
+    override fun renameFile(workspace: PlainWorkspace, f: FileItem, name: String): FileItem = synchronized(lock) {
         val idx = files.indexOfFirst { it.file.id == f.id }
         val updated = f.copy(name = name, revision = f.revision + 1)
         if (idx >= 0) files[idx] = files[idx].copy(file = updated)
         updated
     }
 
-    override fun renameFolder(f: Folder, name: String): Folder = synchronized(lock) {
+    override fun renameFolder(workspace: PlainWorkspace, f: Folder, name: String): Folder = synchronized(lock) {
         val idx = folders.indexOfFirst { it.folder.id == f.id }
         val updated = f.copy(name = name)
         if (idx >= 0) folders[idx] = folders[idx].copy(folder = updated)
         updated
     }
 
-    override fun trash(item: Item, trashed: Boolean) {
+    override fun trash(workspace: PlainWorkspace, item: Item, trashed: Boolean) {
         synchronized(lock) {
             when (item) {
                 is FileItem -> {

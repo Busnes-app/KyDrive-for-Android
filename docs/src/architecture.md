@@ -49,7 +49,8 @@ server; a missing identity key requires relinking after a certificate change.
 
 | Operation | Request | Result used by the client |
 |---|---|---|
-| Visible workspaces | `GET /api/drive/workspaces` | Array with workspace ID, name, kind, role and head |
+| Visible workspaces | `GET /api/drive/workspaces` | Array with workspace ID, name, kind, role and head; `vault` marks an encrypted one |
+| What the server stores | `GET /api/settings` | `e2e_only` marks a server that stores only encrypted files |
 | Ensure personal workspace | `POST /api/drive/personal-workspace` | Workspace ID, followed by a workspace reload |
 | Folder/file listing | `GET /api/drive/workspaces/{id}/folders` and `/files` | Arrays; `?trash=true` selects trash |
 | Direct shares | `GET /api/drive/shared-with-me` | Shared item kind, IDs, workspace name and role |
@@ -60,6 +61,13 @@ server; a missing identity key requires relinking after a certificate change.
 | Trash/restore | `PUT /api/drive/files/{id}/trash` or `/folders/{id}/trash` | Change confirmation; the client reloads |
 | Download/open | `GET /api/drive/files/{id}/download` | File bytes; range opens require `206` and bind the listed digest with `If-Range` |
 | Upload | `POST /api/drive/workspaces/{id}/upload-sessions`, then `PUT /api/drive/upload-sessions/{id}` and `POST …/complete` | Session ID, accepted offset and completed file metadata |
+
+Every call on files takes a `PlainWorkspace` (`core/PlainWorkspace.kt`). Only `Drive.plain` makes
+one: it reads the workspace list and the settings, and throws `Encrypted` when the workspace or the
+server is marked now or was before (`Marks`, kept by `SessionStore.marks`). The app asks inside each
+action, and every request asks the marks again. A `403` with the `code` `e2e_only` or the server's
+`409` for an encrypted workspace adds a mark, and nothing is tried again. A missing mark, or a `4xx`
+from the settings, changes nothing; no answer from the settings is a failed request.
 
 Names from the server are display values, not local paths. API JSON responses are
 bounded; malformed JSON becomes an I/O failure. Non-success replies expose a status,

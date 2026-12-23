@@ -2,6 +2,13 @@
 
 ## 0.1.2 — pending
 
+- The app says when a workspace is encrypted, and stops before sending to it. It shows "This
+  workspace is encrypted. Open it in the browser." with a button that opens the server's web page.
+  On a server that stores only encrypted files, Krotri Drive among them, it says so for the whole
+  server. An upload chosen before such a change ends with a message, and the file on the phone
+  stays as it is. The phone remembers what it has seen as encrypted until it is erased or unlinked in Settings.
+  Readable workspaces work as before; the app asks the server two short questions more before it
+  opens a folder or changes something.
 - An upload no longer fails when the server is busy for a moment while saving it. The app waits as
   long as the server asks and tries that last step again, up to five times, without sending the file
   again.

@@ -11,7 +11,10 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.kysecurity.drive.core.LocalError
+import org.kysecurity.drive.core.Marks
 import java.io.File
+import java.io.IOException
 import java.security.KeyStoreException
 import java.security.UnrecoverableKeyException
 import javax.crypto.KeyGenerator
@@ -268,5 +271,48 @@ class SessionStoreTest {
         assertThrows(KeyStoreException::class.java) { store.save(session.copy(token = "kyd_2"), linking = true) }
         keys.busy = false
         assertEquals(session, store.load())
+    }
+
+    @Test
+    fun whatWasSeenAsEncryptedOutlivesTheProcessAndTheLinkButNotAnErase() {
+        val marks = store.marks(session)
+        assertFalse(marks.has("w1") || marks.has(Marks.SERVER))
+        marks.add("w1")
+        marks.add("w1")
+        SessionStore.cached = null // a new process
+        assertTrue(store.marks(session).has("w1"))
+        assertFalse(store.marks(session).has("w2") || store.marks(session).has(Marks.SERVER))
+        assertFalse("another server's workspace", store.marks(session.copy(origin = "https://other.example")).has("w1"))
+        val file = File(sealed.parentFile, "encrypted")
+        assertFalse("names the server or the workspace", file.readText().let { "w1" in it || "drive.example" in it })
+        store.marks(session).add(Marks.SERVER)
+        assertTrue(store.marks(session).has(Marks.SERVER) && store.marks(session).has("w1"))
+
+        // Without an erase every other file stays, as before; the next link to the server knows it still.
+        assertEquals(Ending.DONE, store.revoke("kyd_1", wipe = false))
+        store.save(session.copy(token = "kyd_2"), linking = true)
+        assertTrue(store.marks(session.copy(token = "kyd_2")).has("w1"))
+
+        assertTrue(store.wipe())
+        assertFalse(file.exists())
+        assertThrows("a late answer writes nothing behind an erase", IOException::class.java) { marks.add("w1") }
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun marksThatCannotBeReadOrKeptStopTheCaller() {
+        val file = File(sealed.parentFile, "encrypted").apply { mkdir() } // neither read nor replaced
+        File(file, "child").writeText("x")
+        assertThrows(LocalError::class.java) { store.marks(session).has("w1") }
+        assertThrows(LocalError::class.java) { store.marks(session).add("w1") }
+    }
+
+    @Test
+    fun theHostedServiceIsAlwaysEncrypted() {
+        val hosted = BuildConfig.HOSTED_SERVER
+        assertEquals(BuildConfig.BRAND_PROFILE == "krotri", hosted.isNotEmpty())
+        if (hosted.isEmpty()) return
+        for (origin in listOf(hosted, "$hosted:443")) assertTrue(origin, store.marks(session.copy(origin = origin)).has(Marks.SERVER))
+        assertFalse(store.marks(session.copy(origin = "$hosted.example")).has(Marks.SERVER))
     }
 }

@@ -26,6 +26,8 @@ checks. Older servers may require an upgrade to support phone linking and device
 |---|---|
 | Shared is empty | Ask the workspace owner to verify your group membership or direct share |
 | You don't have permission | Refresh; ask the owner about current access |
+| This workspace is encrypted | This app cannot open it yet. Tap **Open in the browser** |
+| This server stores only encrypted files | This app cannot open them yet. Use the server in the browser. If that is no longer true of your own server, unlink the phone in Settings and link it again |
 | That is no longer there | Refresh; the item may have moved, been trashed or become inaccessible |
 | Changed on the server/name taken | Refresh and use a different name where appropriate |
 | Not enough space | Ask the workspace manager about quota, trash and retained versions |

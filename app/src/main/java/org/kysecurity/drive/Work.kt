@@ -14,6 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kysecurity.drive.core.ApiError
+import org.kysecurity.drive.core.Encrypted
 import org.kysecurity.drive.core.IncompleteSave
 import org.kysecurity.drive.core.LocalError
 import org.kysecurity.drive.core.OutageClock
@@ -38,14 +39,20 @@ object Work {
     /** Set by the screen showing a folder while it is resumed; called on the main thread. */
     var changed: (() -> Unit)? = null
 
-    /** Runs [block], which calls [answered] itself, and reports [done] or what went wrong. */
-    fun run(context: Context, session: Session, done: String, block: () -> Unit) {
+    /**
+     * Runs [block], which calls [answered] itself, and reports [done] or what went wrong; for an
+     * [Encrypted] workspace or server, what [refused] gives.
+     */
+    fun run(context: Context, session: Session, done: String, refused: ((Encrypted) -> String)? = null, block: () -> Unit) {
         val app = context.applicationContext
         scope.launch {
             // The block marks the outage answered itself, at the point the server's answer is
             // complete (an upload's last call, a save's download). The local copy of a save can
             // finish much later and must not clear a newer outage.
-            val text = runCatching(block).fold({ done }, { failure(app, session, it).text })
+            val text = runCatching(block).fold({ done }, {
+                val failed = failure(app, session, it).text
+                if (it is Encrypted && refused != null) refused(it) else failed
+            })
             withContext(Dispatchers.Main) {
                 Toast.makeText(app, text, Toast.LENGTH_LONG).show()
                 changed?.invoke()
@@ -61,6 +68,9 @@ object Work {
 
 /** [id] with the product name (`brand_name`) as `%1$s`, then [args]. */
 fun Context.branded(@StringRes id: Int, vararg args: Any): String = getString(id, getString(R.string.brand_name), *args)
+
+/** What to tell the user about [e]. */
+fun Context.encryptedText(e: Encrypted): String = if (e.server) branded(R.string.encrypted_server) else getString(R.string.encrypted_workspace)
 
 /** What a failed request means for the link, whether it [pauses] access, and what to tell the user. */
 class Failure(val verdict: Verdict, val pauses: Boolean, val text: String)
@@ -102,6 +112,7 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         shown == Verdict.UNLINKED -> context.getString(R.string.unlinked_by_server, session.host)
         shown == Verdict.PAUSED -> context.getString(R.string.error_signed_out, session.host)
         shown == Verdict.INACTIVE -> context.getString(R.string.error_org_inactive)
+        e is Encrypted -> context.encryptedText(e)
         e is ApiError && e.status == 403 -> context.getString(R.string.error_denied)
         e is ApiError && e.status == 404 -> context.getString(R.string.error_gone)
         e is ApiError && e.status == 409 -> context.getString(R.string.error_conflict)
