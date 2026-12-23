@@ -11,6 +11,7 @@ on:
       - 'app/brand-build*.json'
       - 'scripts/screenshots.sh'
       - 'scripts/screenshot-server.sh'
+      - 'scripts/adb-limit.sh'
       - '.github/workflows/screenshots.yml'
   workflow_dispatch:
 
