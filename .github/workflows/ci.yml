@@ -258,8 +258,7 @@ jobs:
             while [ ! -f /tmp/assemble.rc ]; do sleep 1; done
             cat /tmp/assemble.log
             if [ "$(cat /tmp/assemble.rc)" != 0 ]; then echo "assembling the test APKs failed" >&2; exit 1; fi
-            adb shell wm dismiss-keyguard || true
-            ./gradlew connectedKrotriPlayDebugAndroidTest -PscreenshotCa=app/src/test/resources/tls/ca.pem -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.drive.CertFloorDeviceTest
+            scripts/device-tests.sh -PscreenshotCa=app/src/test/resources/tls/ca.pem -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.drive.CertFloorDeviceTest
       # An APK without the fixture CA skips these tests rather than failing them; this job must run them.
       - name: certificate-floor tests ran
         run: |
@@ -323,8 +322,7 @@ jobs:
             while [ ! -f /tmp/assemble.rc ]; do sleep 1; done
             cat /tmp/assemble.log
             if [ "$(cat /tmp/assemble.rc)" != 0 ]; then echo "assembling the test APKs failed" >&2; exit 1; fi
-            adb shell wm dismiss-keyguard || true
-            ./gradlew connectedKrotriPlayDebugAndroidTest
+            scripts/device-tests.sh
       - run: git diff --exit-code -- gradle/verification-metadata.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

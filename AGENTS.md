@@ -122,6 +122,9 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
 
 - Merge gate `ci-unit` requires every application CI job in `.github/workflows/ci.yml` to succeed on pull requests and merge-queue candidates.
 - `ci-lock-recreation` runs `LockRecreationTest` on an Android emulator on non-draft pull requests, `main`, and merge-queue candidates, prebuilding test APKs while the cached API 36 system image boots, and proves stale setup gates the replacement activity after the original lifecycle coroutine is cancelled.
+- Scripts that use a device source `scripts/adb-limit.sh`, which gives every `adb` call a time limit
+  (`ADB_LIMIT`, 60 s), so a frozen emulator fails the job within minutes. Both emulator jobs run
+  their tests with `scripts/device-tests.sh`. Wrap other calls that wait for the device in `with_limit`.
 - **Play upload:** the last job of `release.yml`, `publish-play`, sends the signed bundle to Play's
   internal track as a draft, which somebody rolls out in the console. Without
   `PLAY_SERVICE_ACCOUNT_JSON` in the `release` environment it only warns.
