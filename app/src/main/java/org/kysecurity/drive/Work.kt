@@ -1,6 +1,8 @@
 package org.kysecurity.drive
 
 import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -15,6 +17,7 @@ import org.kysecurity.drive.core.ApiError
 import org.kysecurity.drive.core.IncompleteSave
 import org.kysecurity.drive.core.LocalError
 import org.kysecurity.drive.core.OutageClock
+import org.kysecurity.drive.core.PhoneTime
 import org.kysecurity.drive.core.TransferError
 import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
@@ -23,6 +26,7 @@ import org.kysecurity.drive.core.pauses
 import org.kysecurity.drive.core.rechecked
 import org.kysecurity.drive.core.settled
 import javax.net.ssl.SSLException
+import kotlin.random.Random
 
 /**
  * Uploads and downloads outlive the screen that started them: they run here, for as long as
@@ -112,12 +116,21 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
     return Failure(shown, pauses, text)
 }
 
+/** For a phone that doesn't count its starts: a number of this process only, so a new start of the app counts as one. */
+private val unknownBoot = -Random.nextInt(1, Int.MAX_VALUE)
+
 /** The outage clock, kept across launches. Its start time is not a secret. */
 fun outageClock(context: Context): OutageClock {
     val prefs = context.getSharedPreferences("outage", Context.MODE_PRIVATE)
     return OutageClock(
-        since = { prefs.getLong("since", 0).takeIf { it > 0 } },
-        store = { prefs.edit().putLong("since", it ?: 0).apply() },
+        since = { if (prefs.contains("boot")) PhoneTime(prefs.getLong("elapsed", 0), prefs.getInt("boot", 0)) else null },
+        store = { if (it == null) prefs.edit().clear().apply() else prefs.edit().putLong("elapsed", it.elapsedMs).putInt("boot", it.boot).apply() },
+        now = {
+            PhoneTime(
+                SystemClock.elapsedRealtime(),
+                runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrDefault(unknownBoot),
+            )
+        },
     )
 }
 

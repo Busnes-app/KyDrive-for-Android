@@ -105,11 +105,11 @@ There is no sign-in-on-the-phone path. Linking needs the web app open on a secon
 - **`device_revoked`** (owner, 2026-12-22): ask a second route first. Confirmed with
   `wipe: true`, wipe (section 3). Confirmed with `wipe: false`, end the link and keep every
   other key and file. Unconfirmed, treat it as a plain 401.
-- **Outages** delete nothing. After 24 hours without an answer, access pauses. If the phone's
-  clock is set back to before the outage began, access pauses at once. Setting it to just after
-  the start each time still avoids the limit. That is acceptable only while nothing is readable
-  offline: before offline files ship, the limit must also use elapsed time
-  (`elapsedRealtime` plus the boot count).
+- **Outages** delete nothing. After 24 hours without an answer, or once the phone has restarted during
+  the outage, access pauses. The time is `elapsedRealtime` within one boot count; the phone's
+  date and time play no part. The count starts at the first failed request, which is enough only
+  while nothing is readable offline: before offline files ship, it must start at the server's last
+  answer.
 - **A pause** also ends files already open in other apps.
 
 ## 2. Threat model

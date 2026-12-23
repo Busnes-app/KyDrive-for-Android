@@ -68,11 +68,15 @@ fun Verdict.rechecked(clock: OutageClock, accepts: () -> Boolean): Verdict {
     return Verdict.OTHER
 }
 
+/** A moment on the clock nobody can set: [elapsedMs] since the phone started, and which start that was. */
+data class PhoneTime(val elapsedMs: Long, val boot: Int)
+
 /**
  * How long the server has been failing to answer. Access pauses once that reaches [LIMIT_MS];
- * [since] and [store] keep the start of the outage across launches.
+ * [since] and [store] keep the start of the outage across launches. The wall clock plays no part, and
+ * after a restart of the phone nothing says how long the outage has been, so access pauses then too.
  */
-class OutageClock(private val since: () -> Long?, private val store: (Long?) -> Unit, private val now: () -> Long = System::currentTimeMillis) {
+class OutageClock(private val since: () -> PhoneTime?, private val store: (PhoneTime?) -> Unit, private val now: () -> PhoneTime) {
     /** Whether an outage has started and no success has ended it. */
     val running: Boolean get() = since() != null
 
@@ -90,8 +94,7 @@ class OutageClock(private val since: () -> Long?, private val store: (Long?) -> 
     fun overdue(): Boolean {
         val start = since() ?: return false
         val at = now()
-        // A start in the future means the clock was set back, so nothing says how long it has been.
-        return at < start || at - start >= LIMIT_MS
+        return at.boot != start.boot || at.elapsedMs - start.elapsedMs !in 0 until LIMIT_MS
     }
 
     companion object {
