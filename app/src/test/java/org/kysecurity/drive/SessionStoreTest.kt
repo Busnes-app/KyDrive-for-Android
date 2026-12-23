@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -26,6 +27,9 @@ class SessionStoreTest {
         var busy = false
         var unusable = false
 
+        /** The Keystore doesn't even say which keys it has. */
+        var silent = false
+
         /** Aliases whose next delete throws once, as a transient Keystore fault would. */
         val failDelete = mutableSetOf<String>()
 
@@ -38,7 +42,7 @@ class SessionStoreTest {
             held["session"] = it
             unusable = false
         }
-        override fun aliases() = held.keys.toList()
+        override fun aliases() = if (silent) throw KeyStoreException("silent") else held.keys.toList()
         override fun delete(alias: String) {
             if (failDelete.remove(alias)) throw KeyStoreException("cannot delete $alias")
             held.remove(alias)
@@ -85,38 +89,102 @@ class SessionStoreTest {
     }
 
     @Test
-    fun aFailedSigningKeyDeleteKeepsTheLinkForARetry() {
-        // The signing key goes first. If its delete throws, nothing else is touched, so the next
-        // request finds the revocation again and a retry finishes the unlink.
+    fun aFailedSigningKeyDeleteIsFinishedByTheNextLoad() {
         keys.failDelete += "signing-1"
-        assertThrows(KeyStoreException::class.java) { store.revoke("kyd_1", wipe = false) }
+        assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe = false))
         assertTrue(sealed.exists())
         assertEquals(setOf("session", "signing-1", "signing-2", "pin-pepper", "biometric"), keys.held.keys)
-        assertEquals("files were closed before the first delete", 1, closed)
-        store.revoke("kyd_1", wipe = false)
-        assertNull(store.load())
+        assertEquals(1, closed)
+        SessionStore.cached = null // the app starts again
+        assertNull("a revoked link was given out", store.load())
         assertEquals(setOf("signing-2", "pin-pepper", "biometric"), keys.held.keys)
-        assertFalse(sealed.exists())
+        assertFalse(sealed.exists() || File(sealed.parentFile, "revoked").exists())
+        assertTrue(kept.all { it.exists() })
     }
 
     @Test
-    fun aFileThatWillNotDeleteKeepsTheLink() {
-        // Keep the session in memory so read() needs no on-disk file, then make the session file
-        // impossible to delete by turning its path into a non-empty directory (step two).
-        store.save(session)
+    fun aFileThatWillNotDeleteNeverGivesTheLinkBack() {
+        store.save(session) // in memory, so the file isn't needed to know the link
         assertTrue(sealed.delete() && sealed.mkdir())
-        File(sealed, "child").writeText("x")
-        assertThrows(IllegalStateException::class.java) { store.revoke("kyd_1", wipe = false) }
-        // The signing key went, but the file could not, so the link is not ended yet.
+        val child = File(sealed, "child").apply { writeText("x") }
+        assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe = false))
         assertFalse("signing-1" in keys.held)
-        assertTrue("session" in keys.held && sealed.exists())
-        // Clear the obstruction, re-save, and a retry finishes.
-        File(sealed, "child").delete()
-        assertTrue(sealed.delete())
-        store.save(session)
-        store.revoke("kyd_1", wipe = false)
+        repeat(2) { assertNull(store.load()) }
+        child.delete()
         assertNull(store.load())
-        assertFalse(sealed.exists())
+        assertFalse(sealed.exists() || File(sealed.parentFile, "revoked").exists())
+    }
+
+    @Test
+    fun aRevocationWhileTheSessionCannotBeReadIsCarriedOutLater() {
+        for (wipe in listOf(false, true)) {
+            store.save(session)
+            SessionStore.cached = null
+            keys.busy = true
+            closed = 0
+            assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe))
+            assertEquals("open files stayed open", 1, closed)
+            assertNull(store.load())
+            assertTrue(sealed.exists())
+            keys.busy = false
+            assertNull("wipe: $wipe", store.load())
+            assertFalse(sealed.exists() || "session" in keys.held)
+            assertEquals(!wipe, kept.all { it.exists() })
+        }
+    }
+
+    @Test
+    fun aRevocationOfAnUnreadableLinkThatIsNotItsOwnIsDropped() {
+        keys.busy = true
+        assertEquals(Ending.UNFINISHED, store.revoke("kyd_0", wipe = true))
+        keys.busy = false
+        assertEquals(session, store.load())
+        assertNothingDeleted()
+        assertFalse(File(sealed.parentFile, "revoked").exists())
+        assertFalse("the record holds the token", sealed.parentFile!!.walk().any { it.isFile && "kyd_" in it.readText(Charsets.ISO_8859_1) })
+    }
+
+    @Test
+    fun aWipeThatLeavesAKeyOrAFileKeepsGoing() {
+        val marker = File(sealed.parentFile, "wiping")
+        // A key.
+        keys.failDelete += "biometric"
+        assertFalse(store.wipe())
+        assertTrue(marker.exists())
+        assertEquals(setOf("biometric"), keys.held.keys)
+        assertNull(store.load())
+        assertFalse(marker.exists())
+        assertEquals(emptySet<String>(), keys.held.keys)
+        // A Keystore that doesn't answer: nothing says the keys are gone.
+        keys.held["left"] = null
+        keys.silent = true
+        assertFalse(store.wipe())
+        assertTrue(marker.exists())
+        assertThrows(UnfinishedWipe::class.java) { store.save(session, linking = true) }
+        assertFalse("a new link was stored during a wipe", sealed.exists())
+        keys.silent = false
+        keys.held["signing-1"] = null // the new link's key, made before the link is stored
+        assertThrows(UnfinishedWipe::class.java) { store.save(session, linking = true) }
+        assertTrue("storing the new link deleted its key", "signing-1" in keys.held)
+        assertNull(store.load())
+        assertFalse(store.wiping)
+        store.save(session, linking = true)
+        assertEquals(session, store.load())
+        assertFalse(marker.exists() || "left" in keys.held)
+        // A file: its folder can't be written to.
+        val stuck = File(kept[1].parentFile, "stuck").apply { mkdir() }
+        File(stuck, "x").writeText("x")
+        assumeTrue(stuck.setWritable(false))
+        try {
+            assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe = true))
+            assertTrue(marker.exists() && !sealed.exists())
+            assertNull(store.load())
+            assertTrue(marker.exists())
+        } finally {
+            stuck.setWritable(true)
+        }
+        assertNull(store.load())
+        assertFalse(marker.exists() || stuck.exists())
     }
 
     @Test
@@ -125,7 +193,7 @@ class SessionStoreTest {
         // not reported: the file is gone, so the link is ended, and a left-over sealing key without
         // a file is harmless: the next link reuses or replaces it.
         keys.failDelete += "session"
-        store.revoke("kyd_1", wipe = false)
+        assertEquals(Ending.DONE, store.revoke("kyd_1", wipe = false))
         assertNull(store.load())
         assertFalse(sealed.exists())
         assertFalse("signing-1" in keys.held)
@@ -143,7 +211,7 @@ class SessionStoreTest {
 
     @Test
     fun aRevocationOfAnOlderLinkTouchesNothing() {
-        store.revoke("kyd_0", wipe = true)
+        assertEquals(Ending.OTHER_LINK, store.revoke("kyd_0", wipe = true))
         assertEquals(session, store.load())
         assertNothingDeleted()
     }
@@ -152,7 +220,6 @@ class SessionStoreTest {
     fun aBusyKeystoreDeletesNothing() {
         keys.busy = true
         assertNull(store.load())
-        store.revoke("kyd_1", wipe = true)
         assertNothingDeleted()
         keys.busy = false
         assertEquals(session, store.load())

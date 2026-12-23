@@ -100,8 +100,11 @@
     <string name="account_server">Server</string>
     <string name="account_user">Account</string>
     <string name="account_device">This phone</string>
+    <string name="removal_unfinished">%1$s unlinked this phone. Deleting its data here didn\'t finish; the app goes on with it each time you open it.</string>
+    <string name="link_wipe_unfinished">%1$s is still deleting its earlier data. Close the app, open it again and link then.</string>
     <string name="unlink">Unlink this phone</string>
     <string name="unlink_body">This removes the phone from %2$s and erases everything %1$s keeps on it.</string>
+    <string name="unlink_unfinished">Deleting everything didn\'t finish. %1$s goes on with it each time you open it. If this phone still shows on a computer under Settings, Phones &amp; apps, remove it there.</string>
     <string name="unlink_done">This phone is unlinked.</string>
     <string name="unlink_offline">This phone is unlinked, but %1$s could not be reached. Remove it under Settings, Phones &amp; apps on a computer too.</string>
 

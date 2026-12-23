@@ -26,7 +26,9 @@ The app refuses a replacement link to another account or origin until you unlink
    Phones & apps** in the web app too.
 
 Unlinking deletes keys before removing the stored session, making encrypted session
-data unreadable. An interrupted wipe is retried when the app next loads its session.
+data unreadable. A wipe that was interrupted or couldn't delete
+something goes on each time you open the app. Until it is finished, the app shows nothing and can't
+be linked again.
 It does not delete your server workspace or files you saved through Android's picker.
 
 ## Revoke a lost phone

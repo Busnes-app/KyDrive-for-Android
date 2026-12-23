@@ -20,7 +20,7 @@ import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.judge
 import org.kysecurity.drive.core.pauses
-import org.kysecurity.drive.core.settled
+import org.kysecurity.drive.core.rechecked
 import javax.net.ssl.SSLException
 
 /**
@@ -76,21 +76,19 @@ fun answered(context: Context, session: Session) {
  */
 fun failure(context: Context, session: Session, e: Throwable): Failure {
     val judged = runCatching { session.api(context).judge(e) }.getOrDefault(Verdict.OTHER)
-    if (judged == Verdict.UNLINKED || judged == Verdict.WIPE) {
-        // Keystore trouble here must not end the job: a wipe resumes from its marker.
-        runCatching { SessionStore(context).revoke(session.token, judged == Verdict.WIPE) }
-    }
+    val revoked = judged == Verdict.UNLINKED || judged == Verdict.WIPE
+    // Trouble here must not end the job, nor be reported as done: every load goes on with it.
+    val unfinished = revoked &&
+        runCatching { SessionStore(context).revoke(session.token, judged == Verdict.WIPE) }.getOrDefault(Ending.UNFINISHED) == Ending.UNFINISHED
     val mine = current(context, session)
-    val verdict = judged.settled(stillLinked = mine)
-    // A plain 401 can come from a session-only route while the device itself is still accepted.
-    // Ask the device route once before pausing and ending files open in other apps; if the phone
-    // is accepted, only this request was refused.
+    val verdict = if (unfinished) Verdict.PAUSED else judged
+    // Asked before a pause ends files open in other apps.
     val plain401 = e is ApiError && e.status == 401 && !e.revoked
-    val stillAccepted = verdict == Verdict.PAUSED && plain401 && mine &&
-        runCatching { session.api(context).accepted() }.getOrDefault(false)
-    val shown = if (stillAccepted) Verdict.OTHER else verdict
-    val pauses = mine && shown.pauses(outageClock(context), OpenProvider::forget)
+    val clock = outageClock(context)
+    val shown = if (plain401 && mine) verdict.rechecked(clock) { runCatching { session.api(context).accepted() }.getOrDefault(false) } else verdict
+    val pauses = mine && shown.pauses(clock, OpenProvider::forget)
     val text = when {
+        unfinished -> context.getString(R.string.removal_unfinished, session.host)
         shown == Verdict.WIPE -> context.branded(R.string.revoked)
         shown == Verdict.UNLINKED -> context.getString(R.string.unlinked_by_server, session.host)
         shown == Verdict.PAUSED -> context.getString(R.string.error_signed_out, session.host)

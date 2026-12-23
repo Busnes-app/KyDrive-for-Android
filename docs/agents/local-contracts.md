@@ -39,18 +39,22 @@
   counts only when a second route (`GET /api/drive/device`, or `GET /api/drive/workspaces` when
   the device route answered first) says the same. `wipe: true` erases everything
   (`SessionStore.wipe`); `wipe: false` deletes only the signing key, the session and its key, in
-  that order. A signing key that can't be deleted leaves the link whole, so the next request finds
-  the revocation again; a session file that can't be deleted leaves access paused.
+  that order. The revocation is recorded first (`revoked`: a hash of the token and the wipe flag).
+  Until all of it is carried out, also while the session can't be read, `load` gives no session and
+  goes on with it, and the app says that the clean-up isn't finished (`Ending`), never "unlinked".
   Any other 401 (`device_wipe_pending` included) pauses access, unless the device route still
   accepts the phone; each load tries again. Outages
   pause access after 24 hours, or at once if the clock was set back (`OutageClock`), and never
-  delete. Every request counts, background jobs and open files included: `failure` decides the
+  delete. `OutageClock.overdue` is asked at every read and lookup of a file open in another app and
+  whenever the screen returns, without waiting for a request to fail. Every request counts, background jobs and open files included: `failure` decides the
   pause and ends files open in other apps. Trouble on the phone itself is a `LocalError`, never
   an outage.
-  Only a success ends a pause or an outage: after a 403 or 404 the app asks the device route first.
+  Only a success ends a pause or an outage: after a 403, a 404 or a plain 401 the app asks the device
+  route, and its yes ends the outage.
   It counts from when the server's answer is complete, not from the end of a save's local copy.
 - Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token,
-  with a marker that resumes a wipe after a crash. A session that cannot be read is kept;
+  with a marker that resumes a wipe after a crash. The marker goes only once no key and no file is
+  left; until then `load` gives no session and no new link is stored. A session that cannot be read is kept;
   only a new link may replace its key.
 - A save downloads and checks the file in an unnamed temporary file first, and only then replaces
   the document the user chose (`saveTo`). A failed download changes nothing there, and a save never

@@ -201,7 +201,8 @@ attempts (KyPost's policy; on by default after 30 attempts):
 4. Then delete the token.
 
 If the app dies partway, the wipe resumes on next start. A wipe marker is written first,
-which makes the wipe idempotent.
+which makes the wipe idempotent. It is removed only once no key and no file is left. Until then the
+app shows nothing and takes no new link.
 
 **The phone never holds unsaved user work.** Pending uploads (share-in, camera backup)
 read from the sending app or from MediaStore, so wiping loses no originals. A

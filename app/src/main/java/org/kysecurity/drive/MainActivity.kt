@@ -143,6 +143,8 @@ class MainActivity : SecureActivity() {
         val loaded = store.load()
         val nowDemo = loaded == null && DemoMode.active
         if (loaded != session || nowDemo != demoActive) setSession(loaded, nowDemo)
+        // Before anything is drawn, and without waiting for the next request to fail.
+        if (session != null && paused == null && outageClock(this).overdue()) paused = Verdict.OUTAGE
         render()
         load()
     }
@@ -473,7 +475,7 @@ class MainActivity : SecureActivity() {
         val clock = outageClock(this)
         // A refused request says nothing about the phone, so ask before ending a pause or an outage.
         val accepted = failure.verdict == Verdict.OTHER && (paused != null || clock.running) &&
-            withContext(Dispatchers.IO) { s.api(this@MainActivity).accepted() }
+            withContext(Dispatchers.IO) { runCatching { s.api(this@MainActivity).accepted() }.getOrDefault(false) }
         if (accepted) clock.answered()
         when {
             session?.token != s.token -> return
@@ -600,6 +602,8 @@ class MainActivity : SecureActivity() {
             val result = withContext(Dispatchers.IO) {
                 var made: DeviceSigningKey? = null
                 runCatching {
+                    store.load() // goes on with an unfinished wipe, which would take the new key with it
+                    if (store.wiping) throw UnfinishedWipe()
                     // The key exists before the code is spent, so the token is never usable unsigned.
                     val key = DeviceSigningKey.create().also { made = it }
                     // The link's pin when it has one, else the leaf the redemption meets.
@@ -648,6 +652,7 @@ class MainActivity : SecureActivity() {
     private fun linkFailure(e: Throwable, host: String): String = when {
         e is ApiError && e.status == 400 -> getString(R.string.link_expired)
         e is ApiError -> branded(R.string.link_refused, e.status)
+        e is UnfinishedWipe -> branded(R.string.link_wipe_unfinished)
         e.isPinMismatch() -> getString(R.string.error_pin, host)
         e is javax.net.ssl.SSLException -> getString(R.string.error_certificate, host)
         else -> getString(R.string.error_unreachable, host)

@@ -45,10 +45,15 @@ fun Api.judge(e: Throwable): Verdict = when {
 }
 
 /**
- * This verdict once the deletion it calls for was tried: a phone that is [stillLinked] because the
- * deletion failed is paused, not unlinked. The next answer tries again.
+ * This verdict after a plain `401`, which can come from a route that takes sessions only: asks the
+ * device route once. If the server [accepts] the phone, only the request was refused, and the
+ * answer ends an outage on [clock].
  */
-fun Verdict.settled(stillLinked: Boolean): Verdict = if (this == Verdict.UNLINKED && stillLinked) Verdict.PAUSED else this
+fun Verdict.rechecked(clock: OutageClock, accepts: () -> Boolean): Verdict {
+    if (this != Verdict.PAUSED || !accepts()) return this
+    clock.answered()
+    return Verdict.OTHER
+}
 
 /**
  * How long the server has been failing to answer. Access pauses once that reaches [LIMIT_MS];
@@ -64,8 +69,14 @@ class OutageClock(private val since: () -> Long?, private val store: (Long?) -> 
 
     /** Records a failure; true once the outage has lasted long enough to pause access. */
     fun failed(): Boolean {
+        if (since() == null) store(now())
+        return overdue()
+    }
+
+    /** Whether the running outage has lasted long enough to pause access. Asks and records nothing. */
+    fun overdue(): Boolean {
+        val start = since() ?: return false
         val at = now()
-        val start = since() ?: at.also(store)
         // A start in the future means the clock was set back, so nothing says how long it has been.
         return at < start || at - start >= LIMIT_MS
     }

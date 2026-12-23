@@ -12,6 +12,7 @@ import java.io.File
 import java.io.IOException
 import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -29,6 +30,21 @@ data class Session(val origin: String, val token: String, val userId: String, va
     /** A key the session names but the Keystore lost signs nothing, and the server refuses the token. */
     fun api(context: Context) = driveApi(origin, token, keyAlias.takeIf { it.isNotEmpty() }?.let { DeviceSigningKey.load(it) }, SessionStore(context).pins(token))
 }
+
+/** What [SessionStore.revoke] did. */
+enum class Ending {
+    /** Everything the revocation calls for is gone. */
+    DONE,
+
+    /** Something is left; it is tried again on every load. */
+    UNFINISHED,
+
+    /** The revocation was about an earlier link, so nothing was touched. */
+    OTHER_LINK,
+}
+
+/** A new link has to wait: the wipe before it isn't finished. */
+class UnfinishedWipe : IOException("the last wipe is not finished")
 
 /** The app's Keystore entries, as [SessionStore] needs them. */
 internal interface Keys {
@@ -71,15 +87,31 @@ class SessionStore internal constructor(
     private val file = File(dir, "session")
     private val marker = File(dir, "wiping")
 
+    /** A confirmed revocation that isn't carried out yet: [digest] of its link's token, and its wipe flag. */
+    private val record = File(dir, "revoked")
+
     fun load(): Session? = synchronized(LOCK) { read() }
 
+    /** Whether a wipe has begun and isn't finished. [load] goes on with it. */
+    val wiping: Boolean get() = marker.exists()
+
     private fun read(): Session? {
-        if (marker.exists()) wipe()
+        if (marker.exists() && !wipe()) return null
         if (!file.exists()) return null
-        cached?.let { return it }
+        val s = cached ?: open() ?: return null
+        val revoked = pending() ?: return s
+        if (revoked.link != digest(s.token)) {
+            record.delete() // about an earlier link
+            return s
+        }
+        end(s, revoked.wipe)
+        return null
+    }
+
+    private fun open(): Session? =
         // An unreadable session is kept: the Keystore may only be busy, and the next load tries
         // again. If it is really lost, linking again replaces it.
-        return runCatching {
+        runCatching {
             val key = checkNotNull(keys.get())
             val bytes = file.readBytes()
             check(bytes[0] == VERSION)
@@ -89,10 +121,10 @@ class SessionStore internal constructor(
             val pin = json.optString("pin").takeIf { it.isNotEmpty() }?.let { TlsPin(it, json.optString("identity_key").ifEmpty { null }, json.optLong("pin_issued_at")) }
             Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin)
         }.onSuccess { cached = it }.getOrNull()
-    }
 
     /** Stores [s]. Only a new link, [linking], may replace a session key the Keystore can no longer use. */
     fun save(s: Session, linking: Boolean = false): Unit = synchronized(LOCK) {
+        if (wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
         val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
         val cipher = try {
@@ -130,35 +162,73 @@ class SessionStore internal constructor(
      * Ends the link after a confirmed revocation, but only while [token]'s session is still the
      * stored one: a late answer about an old link never touches its replacement. Without [wipe]
      * only the session, its key and its signing key go; every other key and file stays.
+     *
+     * It is recorded first. While anything it calls for is left, [Ending.UNFINISHED], [load] gives
+     * no session and tries again.
      */
-    fun revoke(token: String, wipe: Boolean): Unit = synchronized(LOCK) {
-        val s = read()?.takeIf { it.token == token } ?: return
-        if (wipe) return wipe()
-        cached = null
-        closeFiles()
-        // The signing key goes first: if that fails, everything is still there and the next request
-        // finds the revocation again. If the file then stays, requests are unsigned and get a plain
-        // 401, so access stays paused until the user links again or unlinks. A sealing key left
-        // without a file is harmless: the next link reuses or replaces it.
-        if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
-        check(file.delete()) { "could not delete the session" }
-        runCatching { keys.delete(ALIAS) }
+    fun revoke(token: String, wipe: Boolean): Ending = synchronized(LOCK) {
+        if (marker.exists()) return if (wipe()) Ending.DONE else Ending.UNFINISHED
+        if (!file.exists()) return Ending.DONE
+        val s = cached ?: open()
+        if (s != null && s.token != token) return Ending.OTHER_LINK
+        // An unreadable session may be this link's: recorded now, judged once it can be read.
+        runCatching { record(token, wipe) }
+        if (s == null) {
+            closeFiles()
+            return Ending.UNFINISHED
+        }
+        if (end(s, wipe)) Ending.DONE else Ending.UNFINISHED
     }
+
+    /** Deletes what a revocation of [s] calls for; false while something is left. */
+    private fun end(s: Session, wipe: Boolean): Boolean {
+        if (wipe) return wipe()
+        closeFiles()
+        return runCatching {
+            // The signing key goes first: without it, a session file that stays can't be used.
+            if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
+            check(file.delete()) { "could not delete the session" }
+            cached = null
+            // A sealing key left without a file is harmless: the next link reuses or replaces it.
+            runCatching { keys.delete(ALIAS) }
+            record.delete()
+        }.isSuccess
+    }
+
+    private class Revoked(val link: String, val wipe: Boolean)
+
+    private fun record(token: String, wipe: Boolean) {
+        val tmp = File(dir, "revoked.tmp")
+        tmp.writeText(JSONObject().put("link", digest(token)).put("wipe", wipe).toString())
+        check(tmp.renameTo(record)) { "could not record the revocation" }
+    }
+
+    private fun pending(): Revoked? = if (!record.exists()) null else runCatching {
+        JSONObject(record.readText()).let { Revoked(it.getString("link"), it.getBoolean("wipe")) }
+    }.getOrNull()
+
+    /** Names a link without its token. */
+    private fun digest(token: String) = MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
 
     /**
      * Crypto-shreds everything this app holds: the keys first, which makes the token and anything
      * else under them unreadable at once, then the files. A marker written before anything else
      * makes an interrupted wipe resume on the next [load]. Idempotent; safe when unlinked.
+     *
+     * True once nothing is left. Otherwise the marker stays: [load] gives no session and goes on
+     * with the wipe, and [save] refuses a new link until it is finished.
      */
-    fun wipe(): Unit = synchronized(LOCK) {
+    fun wipe(): Boolean = synchronized(LOCK) {
         cached = null
-        marker.createNewFile()
+        runCatching { marker.createNewFile() } // tried again below if anything is left
         closeFiles()
-        forgetApp()
-        keys.aliases().forEach(keys::delete)
-        caches.forEach { cache -> cache.listFiles()?.forEach { it.deleteRecursively() } }
-        dir.listFiles()?.filter { it != marker }?.forEach { it.deleteRecursively() }
-        marker.delete()
+        runCatching(forgetApp)
+        runCatching { keys.aliases() }.getOrDefault(emptyList()).forEach { runCatching { keys.delete(it) } }
+        val held = { caches.flatMap { it.listFiles().orEmpty().toList() } + dir.listFiles().orEmpty().filter { it != marker } }
+        held().forEach { it.deleteRecursively() }
+        val done = held().isEmpty() && runCatching { keys.aliases().isEmpty() }.getOrDefault(false)
+        if (done) marker.delete() else runCatching { marker.createNewFile() }
+        done && !marker.exists()
     }
 
     internal companion object {

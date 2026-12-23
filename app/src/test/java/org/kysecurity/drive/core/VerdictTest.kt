@@ -316,9 +316,32 @@ class VerdictTest {
     }
 
     @Test
-    fun aLinkThatCouldNotBeDeletedIsPausedNotUnlinked() {
-        assertEquals(Verdict.PAUSED, Verdict.UNLINKED.settled(stillLinked = true))
-        assertEquals(Verdict.UNLINKED, Verdict.UNLINKED.settled(stillLinked = false))
-        for (v in Verdict.entries - Verdict.UNLINKED) assertEquals(v, v.settled(stillLinked = true))
+    fun anOpenFileEndsWithTheOutageLimitWithoutAnyRequest() {
+        val minute = 60_000L
+        for ((move, open) in listOf(OutageClock.LIMIT_MS - minute to true, OutageClock.LIMIT_MS + minute to false, -minute to false)) {
+            var since: Long? = null
+            var now = 1_000_000L
+            var fetched = 0
+            val clock = OutageClock({ since }, { since = it }, { now })
+            val reader = RangeReader(4, 4, { !clock.overdue() }) { _, n -> fetched++; ByteArray(n) }
+            assertEquals(2, reader.read(0, 2, ByteArray(2)))
+            assertFalse("no outage, no limit", clock.overdue())
+            clock.failed()
+            now += move
+            assertEquals("after $move ms", open, runCatching { reader.read(2, 2, ByteArray(2)) }.isSuccess)
+            assertEquals("bytes already fetched need no request", 1, fetched)
+            assertEquals("looking changed the start", 1_000_000L, since)
+        }
+    }
+
+    @Test
+    fun aPhoneTheServerStillAcceptsEndsTheOutage() {
+        var since: Long? = 1_000L
+        val clock = OutageClock({ since }, { since = it }, { 2_000L })
+        assertEquals(Verdict.PAUSED, Verdict.PAUSED.rechecked(clock) { false })
+        for (v in Verdict.entries - Verdict.PAUSED) assertEquals(v, v.rechecked(clock) { error("asked for $v") })
+        assertEquals(1_000L, since)
+        assertEquals(Verdict.OTHER, Verdict.PAUSED.rechecked(clock) { true })
+        assertNull(since)
     }
 }

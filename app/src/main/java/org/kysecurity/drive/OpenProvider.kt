@@ -50,7 +50,7 @@ class OpenProvider : ContentProvider() {
         val drive = Drive(o.session.api(app))
         // The generation recorded when the URI was made: a wipe at any point after that,
         // even between the lookup above and here, leaves this reader dead.
-        val range = RangeReader(o.file.size, WINDOW, { generation == o.generation && !Lock.app.isLocked() }) { off, len ->
+        val range = RangeReader(o.file.size, WINDOW, { generation == o.generation && open(app) }) { off, len ->
             try {
                 drive.range(o.file, off, len).also { answered(app, o.session) }
             } catch (e: Exception) {
@@ -63,7 +63,7 @@ class OpenProvider : ContentProvider() {
         return storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, Reader(o.file.size, range), handler)
     }
 
-    private fun live(uri: Uri): Opened? = if (Lock.app.isLocked()) null else opened[uri.lastPathSegment]
+    private fun live(uri: Uri): Opened? = if (open(context!!)) opened[uri.lastPathSegment] else null
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
@@ -95,6 +95,15 @@ class OpenProvider : ContentProvider() {
             val token = UUID.randomUUID().toString()
             opened[token] = Opened(session, file, generation)
             return Uri.Builder().scheme("content").authority("${context.packageName}.open").appendPath(token).build()
+        }
+
+        /**
+         * Whether files may be read at all: the app is unlocked and no outage has reached its limit.
+         * Asked at every lookup and read, so bytes already fetched end with the 24 hours too.
+         */
+        private fun open(context: Context): Boolean {
+            if (Lock.app.isLocked()) return false
+            return !outageClock(context).overdue().also { if (it) forget() }
         }
 
         /** Unlink, revoke and pause: no granted URI opens again, and open ones stop reading. */
