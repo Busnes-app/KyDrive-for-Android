@@ -100,12 +100,10 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
         try {
             return request()
         } catch (e: ApiError) {
-            when {
-                e.status == 403 && e.reason == "e2e_only" -> marks.add(Marks.SERVER)
-                e.status == 409 && e.code == BOUND -> marks.add(id)
-            }
-            check()
-            throw e
+            val server = e.status == 403 && e.reason == "e2e_only"
+            if (!server && !(e.status == 409 && e.code == BOUND)) throw e
+            runCatching { marks.add(if (server) Marks.SERVER else id) } // refused, also if it cannot be kept
+            throw Encrypted(server)
         }
     }
 

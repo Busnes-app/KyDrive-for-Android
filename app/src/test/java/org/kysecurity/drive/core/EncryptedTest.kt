@@ -253,6 +253,32 @@ class EncryptedTest {
         }
     }
 
+    /** Marks on a disk that fails from the first chunk on. */
+    private fun failingMarks(): Marks {
+        var broken = false
+        onRequest = { if (it.startsWith("PUT")) broken = true }
+        return object : Marks {
+            override fun has(id: String) = if (broken) throw LocalError(IOException("disk")) else false
+            override fun add(id: String) = throw LocalError(IOException("disk"))
+        }
+    }
+
+    @Test
+    fun aRefusalThatCannotBeKeptIsStillNotTriedAgain() {
+        special["PUT /api/drive/upload-sessions/"] = 403 to """{"error":"x","code":"e2e_only"}"""
+        val d = Drive(api, failingMarks()) {}
+        assertThrows(Encrypted::class.java) { d.upload(d.plain("w1"), "", "n", 3, null, "abc".byteInputStream()) }
+        assertEquals(1, lines.count { it.startsWith("PUT") })
+    }
+
+    @Test
+    fun theServersAnswerStandsWhenThePhoneCannotReadItsMarks() {
+        special["PUT /api/drive/upload-sessions/"] = 401 to """{"error":"device_revoked","wipe":true}"""
+        val d = Drive(api, failingMarks()) {}
+        val e = assertThrows(ApiError::class.java) { d.upload(d.plain("w1"), "", "n", 3, null, "abc".byteInputStream()) }
+        assertTrue(e.revoked && e.wipe == true)
+    }
+
     @Test
     fun aMarkMetByAnotherRequestStopsTheNextChunk() {
         val size = Drive.CHUNK + 3
