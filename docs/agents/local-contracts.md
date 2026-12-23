@@ -44,6 +44,8 @@
   that order. The revocation is recorded first (`revoked`: a hash of the token and the wipe flag).
   Until all of it is carried out, also while the session can't be read, `load` gives no session and
   goes on with it, and the app says that the clean-up isn't finished (`Ending`), never "unlinked".
+  KyDrive's own `403` with the JSON `code` `org_not_active` (`Verdict.INACTIVE`) pauses access too and
+  offers only **Try again**: no new link, no retry in the background; any other 403 is about the request.
   Any other 401 (`device_wipe_pending` included) pauses access, unless the device route still
   accepts the phone; each load tries again. Outages
   pause access after 24 hours of running time, or at once if the phone restarted during one

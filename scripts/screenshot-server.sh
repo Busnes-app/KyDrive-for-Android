@@ -3,10 +3,12 @@
 # HTTPS at 10.0.2.2:<free port> (socat in front of the server, with a CA made for this run).
 #   screenshot-server.sh start DIR   starts it, seeds files, writes DIR/ca.pem; prints nothing
 #   screenshot-server.sh link DIR    prints a fresh one-time kydrive://link
+#   screenshot-server.sh pause DIR   answers every request as for a stopped organization
+#   screenshot-server.sh resume DIR  ends that
 #   screenshot-server.sh stop DIR    stops it
 # Needs KYDRIVE_SERVER_BIN, openssl, socat, curl and python3. Development mode, relays off.
 set -euo pipefail
-cmd=${1:?start, link or stop}
+cmd=${1:?start, link, pause, resume or stop}
 dir=${2:?state directory}
 free() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 [ "$cmd" = start ] && { mkdir -p "$dir"; free > "$dir/tls_port"; }
@@ -20,6 +22,19 @@ web() {
   curl -sS --fail-with-body --cacert "$dir/ca.pem" --connect-to "10.0.2.2:$tls:127.0.0.1:$tls" \
     -b "$dir/jar" -c "$dir/jar" -X "$method" \
     -H "X-CSRF-Token: $(awk '$6 == "ky_csrf" { print $7 }' "$dir/jar" 2>/dev/null)" "$@" "$origin$path"
+}
+# Puts TLS in front of socat address $1.
+front() {
+  socat "OPENSSL-LISTEN:$tls,reuseaddr,fork,cert=$dir/leaf.pem,key=$dir/leaf.key,verify=0" "$1" > "$dir/socat.log" 2>&1 < /dev/null &
+  echo $! > "$dir/socat.pid"
+}
+# Ends it with its children: each holds one connection, which the app would go on using.
+unfront() {
+  local pid
+  for pid in $(cat "$dir/socat.pid") $(pgrep -P "$(cat "$dir/socat.pid")"); do
+    kill "$pid" 2> /dev/null || true
+    while kill -0 "$pid" 2> /dev/null; do sleep 0.1; done
+  done
 }
 json() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
@@ -40,8 +55,8 @@ start)
     KY_ADMIN_PASSWORD=ShotsBootstrapPass123! KY_SCIM_ENABLED=true KY_SCIM_TOKEN="$scim" \
     PUSH_RELAY_URL='' APNS_RELAY_URL='' "${KYDRIVE_SERVER_BIN:?}" > "$dir/server.log" 2>&1 &
   echo $! > "$dir/server.pid"
-  socat "OPENSSL-LISTEN:$tls,reuseaddr,fork,cert=$dir/leaf.pem,key=$dir/leaf.key,verify=0" "TCP:127.0.0.1:$port" > "$dir/socat.log" 2>&1 < /dev/null &
-  echo $! > "$dir/socat.pid"
+  echo "$port" > "$dir/port"
+  front "TCP:127.0.0.1:$port"
   for _ in $(seq 100); do
     curl -fsS -o /dev/null "http://127.0.0.1:$port/healthz" 2> /dev/null && break
     sleep 0.2
@@ -87,6 +102,19 @@ link)
   # Minting a code needs a recent step-up; a fresh sign-in is one.
   web POST /api/auth/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"ShotsReplacementPass456!"}' > /dev/null
   web POST /api/devices/phone-code | json link
+  ;;
+pause)
+  # The server stops an organization only on KyIdentity's word, which this one doesn't have.
+  body='{"error":"KyDrive is not active for your organization","code":"org_not_active"}'
+  printf 'HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "${#body}" "$body" > "$dir/stopped.http"
+  printf '#!/bin/sh\nsed "/^\r*$/q" > /dev/null\ncat "%s/stopped.http"\n' "$dir" > "$dir/stopped.sh"
+  chmod +x "$dir/stopped.sh"
+  unfront
+  front "EXEC:$dir/stopped.sh"
+  ;;
+resume)
+  unfront
+  front "TCP:127.0.0.1:$(cat "$dir/port")"
   ;;
 stop)
   for p in server socat; do

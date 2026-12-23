@@ -187,6 +187,14 @@ for form in phone tablet; do
     # Enter, not the button: on a landscape tablet the keyboard covers it.
     key ENTER
     shot unlocked "Budget 2026.xlsx"
+    # A stopped organization: only "Try again", and the files are back once it is active.
+    scripts/screenshot-server.sh pause "$server"
+    tap "More options"
+    tap Refresh
+    shot stopped "Your organization isn"
+    scripts/screenshot-server.sh resume "$server"
+    tap "Try again"
+    shot active-again "Budget 2026.xlsx"
   done
 
   "$adb" -s "$serial" emu kill > /dev/null || true
