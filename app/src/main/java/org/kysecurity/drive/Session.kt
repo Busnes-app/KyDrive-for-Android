@@ -37,6 +37,15 @@ data class Session(val origin: String, val token: String, val userId: String, va
     fun drive(context: Context) = Drive(api(context), SessionStore(context).marks(this))
 }
 
+/**
+ * Every server of the hosted service, staging too, stores only encrypted files, whatever it answers.
+ * Only the store reviewers' demo server holds readable samples.
+ */
+internal fun alwaysEncrypted(origin: String, review: String = BuildConfig.REVIEW_APP_ORIGIN): Boolean {
+    val host = runCatching { java.net.URI(origin).host }.getOrNull()?.lowercase()?.trimEnd('.') ?: return false
+    return (host == "krotri.app" || host.endsWith(".krotri.app")) && origin.removeSuffix(":443") != review
+}
+
 /** What [SessionStore.revoke] did. */
 enum class Ending {
     /** Everything the revocation calls for is gone. */
@@ -178,7 +187,7 @@ class SessionStore internal constructor(
         private fun seen() = onThisPhone { if (encrypted.exists()) encrypted.readLines() else emptyList() }
 
         override fun has(id: String): Boolean = synchronized(LOCK) {
-            (id == Marks.SERVER && s.origin.removeSuffix(":443") == BuildConfig.HOSTED_SERVER) || line(id) in seen()
+            (id == Marks.SERVER && alwaysEncrypted(s.origin)) || line(id) in seen()
         }
 
         override fun add(id: String): Unit = synchronized(LOCK) {
