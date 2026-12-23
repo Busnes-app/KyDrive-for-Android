@@ -11,10 +11,13 @@ import java.net.URLEncoder
 import java.security.cert.X509Certificate
 import javax.net.ssl.HttpsURLConnection
 
-/** A non-2xx answer. [code] is the server's `error` text, never shown verbatim to the user. */
-class ApiError(val status: Int, val code: String, val wipe: Boolean) : IOException("KyDrive answered $status") {
-    /** The device was revoked on the server: the app must wipe, whatever [wipe] says. */
-    val revoked: Boolean get() = status == 401 && code == "device_revoked"
+/**
+ * A non-2xx answer from [path]. [code] is the server's `error` text, never shown verbatim to the
+ * user. [wipe] is null unless the answer carried it as a boolean.
+ */
+class ApiError(val status: Int, val code: String, val wipe: Boolean?, val path: String) : IOException("KyDrive answered $status") {
+    /** The server says this device was revoked. One such answer deletes nothing: see [judge]. */
+    val revoked: Boolean get() = status == 401 && code == "device_revoked" && wipe != null
 }
 
 /** The token answer from `POST /api/devices/token`. */
@@ -53,9 +56,19 @@ class Api(
     }
 
     fun account(): Account {
-        val json = learning("GET", "/api/drive/device")
+        val json = learning("GET", DEVICE)
         return Account(json.str("user_id"), json.str("user"))
     }
+
+    /** Whether the server accepts this device right now. Only a well-formed account answer counts. */
+    internal fun accepted(): Boolean = runCatching { account() }.isSuccess
+
+    /**
+     * What a read of another route than [asked] throws, or null when the server accepts this device.
+     * A `200` counts only with the answer that route gives; anything else throws too.
+     */
+    internal fun probe(asked: String): Throwable? =
+        runCatching { if (asked == DEVICE) Drive(this).workspaces() else account() }.exceptionOrNull()
 
     /** Revokes this device on the server. Already revoked counts as done. */
     fun unlink() {
@@ -180,7 +193,7 @@ class Api(
     /** Reads a 2xx body as text, or throws [ApiError]; always disconnects. */
     internal fun <T> HttpURLConnection.answer(read: (String) -> T): T = try {
         val status = responseCode
-        if (status !in 200..299) throw error(status, errorStream)
+        if (status !in 200..299) throw error(this)
         read(inputStream.use { it.readBounded(MAX_JSON) })
     } finally {
         disconnect()
@@ -188,15 +201,16 @@ class Api(
 
     companion object {
         private const val MAX_JSON = 8 shl 20
+        private const val DEVICE = "/api/drive/device"
         private val ROLL = Any()
         private fun HttpURLConnection.leaf(): String? =
             (this as? HttpsURLConnection)?.serverCertificates?.firstOrNull()?.let { TlsPins.of(it as X509Certificate) }
 
         fun enc(s: String): String = URLEncoder.encode(s, "UTF-8") // the Charset overload needs API 33
 
-        internal fun error(status: Int, body: InputStream?): ApiError {
-            val json = body?.use { runCatching { parse(it.readBounded(4096)) }.getOrNull() }
-            return ApiError(status, json?.optString("error").orEmpty(), json?.optBoolean("wipe") == true)
+        internal fun error(conn: HttpURLConnection): ApiError {
+            val json = conn.errorStream?.use { runCatching { parse(it.readBounded(4096)) }.getOrNull() }
+            return ApiError(conn.responseCode, json?.optString("error").orEmpty(), json?.opt("wipe") as? Boolean, conn.url.path)
         }
 
         internal fun parse(text: String): JSONObject = try {

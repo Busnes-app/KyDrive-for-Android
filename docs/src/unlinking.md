@@ -5,8 +5,10 @@ the app's local session and are not removed by any of them.
 
 | Event | What the phone does | What remains on the server |
 |---|---|---|
-| Ordinary invalid/expired token | Shows signed out and asks to link again; retains the account binding | Server files and the server's device record |
-| Server revokes this device | Erases local keys and session when the next request receives `device_revoked` | Server files; server manages the revoked record |
+| Ordinary invalid/expired token | Shows signed out, deletes nothing and tries again each time the app opens; retains the account binding | Server files and the server's device record |
+| Server cannot be reached or has a fault | Deletes nothing; after 24 hours access pauses until it answers | Everything |
+| Server revokes this device and asks for an erase | Asks the server a second time, then erases all local keys and data | Server files; server manages the revoked record |
+| Server revokes this device without an erase | Asks the server a second time, then deletes only the session and its keys; the app lock stays | Server files; server manages the revoked record |
 | Unlink this phone | Tries to revoke the device, then erases local keys/session even when unreachable | Server files; remove a stale device record manually if the request failed |
 | Wrong-PIN erase threshold reached | Erases the app's local keys/session | Server files; manage the old device record in the web app |
 
@@ -24,7 +26,9 @@ The app refuses a replacement link to another account or origin until you unlink
    Phones & apps** in the web app too.
 
 Unlinking deletes keys before removing the stored session, making encrypted session
-data unreadable. An interrupted wipe is retried when the app next loads its session.
+data unreadable. A wipe that was interrupted or couldn't delete
+something goes on each time you open the app. Until it is finished, the app shows nothing and can't
+be linked again.
 It does not delete your server workspace or files you saved through Android's picker.
 
 ## Revoke a lost phone

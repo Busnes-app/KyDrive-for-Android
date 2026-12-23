@@ -1,5 +1,6 @@
 package org.kysecurity.drive
 
+import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.text.format.DateUtils
@@ -20,14 +21,14 @@ import org.kysecurity.drive.lock.PinPolicy
 fun AppCompatActivity.attemptText(a: Attempt): String? = when (a) {
     Attempt.Success, Attempt.Stale -> null
     Attempt.Unavailable -> getString(R.string.lock_unavailable)
-    Attempt.Wiped -> branded(R.string.lock_wiped)
+    Attempt.Wiped -> wipedText()
     is Attempt.Rejected ->
         if (a.waitMillis > 0) getString(R.string.lock_wait, DateUtils.formatElapsedTime(a.waitMillis / 1000)) else getString(R.string.lock_wrong)
 }
 
 /** After an erase there is nothing to return to: start again at the link screen. */
 fun AppCompatActivity.restartAfterWipe() {
-    Toast.makeText(applicationContext, branded(R.string.lock_wiped), Toast.LENGTH_LONG).show()
+    Toast.makeText(applicationContext, wipedText(), Toast.LENGTH_LONG).show()
     finishAffinity()
     startActivity(Intent(this, MainActivity::class.java))
 }
@@ -115,3 +116,6 @@ fun AppCompatActivity.turnLockOn(done: () -> Unit) {
         }
     }
 }
+
+/** What the wrong-PIN erase did: everything, or not yet. */
+private fun Context.wipedText() = branded(if (SessionStore(this).wiping) R.string.unlink_unfinished else R.string.lock_wiped)

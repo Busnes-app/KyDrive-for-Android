@@ -10,7 +10,10 @@ import org.kysecurity.drive.core.TlsPin
 import org.kysecurity.drive.lock.Lock
 import java.io.File
 import java.io.IOException
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -28,31 +31,88 @@ data class Session(val origin: String, val token: String, val userId: String, va
     fun api(context: Context) = driveApi(origin, token, keyAlias.takeIf { it.isNotEmpty() }?.let { DeviceSigningKey.load(it) }, SessionStore(context).pins(token))
 }
 
+/** What [SessionStore.revoke] did. */
+enum class Ending {
+    /** Everything the revocation calls for is gone. */
+    DONE,
+
+    /** Something is left; it is tried again on every load. */
+    UNFINISHED,
+
+    /** The revocation was about an earlier link, so nothing was touched. */
+    OTHER_LINK,
+}
+
+/** A new link has to wait: the wipe before it isn't finished. */
+class UnfinishedWipe : IOException("the last wipe is not finished")
+
+/** The app's Keystore entries, as [SessionStore] needs them. */
+internal interface Keys {
+    /** The session key, or null when there is none. Throws while the Keystore cannot answer. */
+    fun get(): SecretKey?
+    fun create(): SecretKey
+    fun aliases(): List<String>
+    fun delete(alias: String)
+}
+
 /**
  * Holds the [Session] encrypted under a non-exportable Keystore AES-GCM key, in
  * noBackupFilesDir. The key has no user-authentication requirement: background work needs the
  * token while the app is locked, and the app lock gates the UI instead.
  *
- * [wipe] deletes the key first, which makes the token and anything else under it unreadable at
- * once, then the files. A marker written before anything else makes an interrupted wipe resume
- * on the next [load].
+ * Two things delete it: [wipe], for the user's own unlink and the wrong-PIN erase, and [revoke],
+ * for a revocation the server confirmed. A session that cannot be read stays where it is.
  */
-class SessionStore(context: Context) {
-    private val app = context.applicationContext
-    private val dir = app.noBackupFilesDir
+class SessionStore internal constructor(
+    private val dir: File,
+    private val caches: List<File>,
+    private val keys: Keys,
+    /** Ends every file handed to another app. */
+    private val closeFiles: () -> Unit,
+    /** Forgets the app lock and in-memory state. */
+    private val forgetApp: () -> Unit,
+) {
+    constructor(context: Context) : this(
+        context.noBackupFilesDir,
+        listOf(context.cacheDir, context.filesDir),
+        AndroidKeys,
+        OpenProvider::forget,
+        {
+            DemoMode.exit()
+            ReviewExchangeState.reset()
+            Lock.forget(context.applicationContext)
+        },
+    )
+
     private val file = File(dir, "session")
     private val marker = File(dir, "wiping")
 
+    /** A confirmed revocation that isn't carried out yet: [digest] of its link's token, and its wipe flag. */
+    private val record = File(dir, "revoked")
+
     fun load(): Session? = synchronized(LOCK) { read() }
 
+    /** Whether a wipe has begun and isn't finished. [load] goes on with it. */
+    val wiping: Boolean get() = marker.exists()
+
     private fun read(): Session? {
-        if (marker.exists()) wipe()
+        if (marker.exists() && !wipe()) return null
         if (!file.exists()) return null
-        cached?.let { return it }
-        // An unreadable session (key lost, file damaged) cannot be used; the phone holds no
-        // unsaved work, so it is wiped and the user links again.
-        return runCatching {
-            val key = keyStore().getKey(ALIAS, null) as SecretKey
+        val s = cached ?: open() ?: return null
+        val revoked = pending() ?: return s
+        if (revoked.link != digest(s.token)) {
+            record.delete() // about an earlier link
+            return s
+        }
+        end(s, revoked.wipe)
+        return null
+    }
+
+    private fun open(): Session? =
+        // An unreadable session is kept: the Keystore may only be busy, and the next load tries
+        // again. If it is really lost, linking again replaces it.
+        runCatching {
+            val key = checkNotNull(keys.get())
             val bytes = file.readBytes()
             check(bytes[0] == VERSION)
             val cipher = Cipher.getInstance(TRANSFORM)
@@ -60,20 +120,28 @@ class SessionStore(context: Context) {
             val json = JSONObject(cipher.doFinal(bytes, 1 + IV, bytes.size - 1 - IV).toString(Charsets.UTF_8))
             val pin = json.optString("pin").takeIf { it.isNotEmpty() }?.let { TlsPin(it, json.optString("identity_key").ifEmpty { null }, json.optLong("pin_issued_at")) }
             Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin)
-        }.onSuccess { cached = it }.getOrElse { wipe(); null }
-    }
+        }.onSuccess { cached = it }.getOrNull()
 
-    fun save(s: Session): Unit = synchronized(LOCK) {
+    /** Stores [s]. Only a new link, [linking], may replace a session key the Keystore can no longer use. */
+    fun save(s: Session, linking: Boolean = false): Unit = synchronized(LOCK) {
+        if (wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
         val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
-        val cipher = Cipher.getInstance(TRANSFORM)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val cipher = try {
+            sealing(keys.get() ?: keys.create())
+        } catch (e: InvalidKeyException) {
+            if (linking) sealing(keys.create()) else throw e
+        } catch (e: UnrecoverableKeyException) {
+            if (linking) sealing(keys.create()) else throw e
+        }
         val sealed = byteArrayOf(VERSION) + cipher.iv + cipher.doFinal(json.toString().toByteArray())
         val tmp = File(dir, "session.tmp")
         tmp.writeBytes(sealed)
         check(tmp.renameTo(file)) { "could not store the session" }
         cached = s
     }
+
+    private fun sealing(key: SecretKey): Cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key) }
 
     /**
      * The pin of the session holding [token]. A replace lands only while that session is still
@@ -90,53 +158,115 @@ class SessionStore(context: Context) {
         }
     }
 
-    /** Crypto-shreds everything this app holds. Idempotent; safe to call when unlinked. */
-    fun wipe(): Unit = synchronized(LOCK) {
-        cached = null
-        DemoMode.exit()
-        ReviewExchangeState.reset()
-        marker.createNewFile()
-        OpenProvider.forget()
-        Lock.forget(app)
-        val ks = keyStore()
-        for (alias in ks.aliases().toList()) ks.deleteEntry(alias)
-        app.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-        app.filesDir.listFiles()?.forEach { it.deleteRecursively() }
-        dir.listFiles()?.filter { it != marker }?.forEach { it.deleteRecursively() }
-        marker.delete()
+    /**
+     * Ends the link after a confirmed revocation, but only while [token]'s session is still the
+     * stored one: a late answer about an old link never touches its replacement. Without [wipe]
+     * only the session, its key and its signing key go; every other key and file stays.
+     *
+     * It is recorded first. While anything it calls for is left, [Ending.UNFINISHED], [load] gives
+     * no session and tries again.
+     */
+    fun revoke(token: String, wipe: Boolean): Ending = synchronized(LOCK) {
+        if (marker.exists()) return if (wipe()) Ending.DONE else Ending.UNFINISHED
+        if (!file.exists()) return Ending.DONE
+        val s = cached ?: open()
+        if (s != null && s.token != token) return Ending.OTHER_LINK
+        // An unreadable session may be this link's: recorded now, judged once it can be read.
+        runCatching { record(token, wipe) }
+        if (s == null) {
+            closeFiles()
+            return Ending.UNFINISHED
+        }
+        if (end(s, wipe)) Ending.DONE else Ending.UNFINISHED
     }
 
+    /** Deletes what a revocation of [s] calls for; false while something is left. */
+    private fun end(s: Session, wipe: Boolean): Boolean {
+        if (wipe) return wipe()
+        closeFiles()
+        return runCatching {
+            // The signing key goes first: without it, a session file that stays can't be used.
+            if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
+            check(file.delete()) { "could not delete the session" }
+            cached = null
+            // A sealing key left without a file is harmless: the next link reuses or replaces it.
+            runCatching { keys.delete(ALIAS) }
+            record.delete()
+        }.isSuccess
+    }
+
+    private class Revoked(val link: String, val wipe: Boolean)
+
+    private fun record(token: String, wipe: Boolean) {
+        val tmp = File(dir, "revoked.tmp")
+        tmp.writeText(JSONObject().put("link", digest(token)).put("wipe", wipe).toString())
+        check(tmp.renameTo(record)) { "could not record the revocation" }
+    }
+
+    private fun pending(): Revoked? = if (!record.exists()) null else runCatching {
+        JSONObject(record.readText()).let { Revoked(it.getString("link"), it.getBoolean("wipe")) }
+    }.getOrNull()
+
+    /** Names a link without its token. */
+    private fun digest(token: String) = MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /**
+     * Crypto-shreds everything this app holds: the keys first, which makes the token and anything
+     * else under them unreadable at once, then the files. A marker written before anything else
+     * makes an interrupted wipe resume on the next [load]. Idempotent; safe when unlinked.
+     *
+     * True once nothing is left. Otherwise the marker stays: [load] gives no session and goes on
+     * with the wipe, and [save] refuses a new link until it is finished.
+     */
+    fun wipe(): Boolean = synchronized(LOCK) {
+        cached = null
+        runCatching { marker.createNewFile() } // tried again below if anything is left
+        closeFiles()
+        runCatching(forgetApp)
+        runCatching { keys.aliases() }.getOrDefault(emptyList()).forEach { runCatching { keys.delete(it) } }
+        val held = { caches.flatMap { it.listFiles().orEmpty().toList() } + dir.listFiles().orEmpty().filter { it != marker } }
+        held().forEach { it.deleteRecursively() }
+        val done = held().isEmpty() && runCatching { keys.aliases().isEmpty() }.getOrDefault(false)
+        if (done) marker.delete() else runCatching { marker.createNewFile() }
+        done && !marker.exists()
+    }
+
+    internal companion object {
+        /** Taken by load, save, wipe, revoke and pin replacement, process-wide. */
+        private val LOCK = Any()
+
+        /** The session last read or written, so a request reads its pin without a Keystore decrypt. */
+        @Volatile internal var cached: Session? = null
+
+        internal const val ALIAS = "session"
+        private const val TRANSFORM = "AES/GCM/NoPadding"
+        private const val VERSION: Byte = 1
+        private const val IV = 12
+    }
+}
+
+private object AndroidKeys : Keys {
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    private fun key(): SecretKey {
-        (keyStore().getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        return try {
-            generate(strongBox = true)
-        } catch (_: StrongBoxUnavailableException) {
-            generate(strongBox = false)
-        }
+    override fun get() = keyStore().getKey(SessionStore.ALIAS, null) as SecretKey?
+
+    override fun aliases(): List<String> = keyStore().aliases().toList()
+
+    override fun delete(alias: String) = keyStore().deleteEntry(alias)
+
+    override fun create(): SecretKey = try {
+        generate(strongBox = true)
+    } catch (_: StrongBoxUnavailableException) {
+        generate(strongBox = false)
     }
 
     private fun generate(strongBox: Boolean): SecretKey {
-        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        val spec = KeyGenParameterSpec.Builder(SessionStore.ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
             .setIsStrongBoxBacked(strongBox)
             .build()
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
-    }
-
-    private companion object {
-        /** Taken by load, save, wipe and pin replacement, process-wide. */
-        val LOCK = Any()
-
-        /** The session last read or written, so a request reads its pin without a Keystore decrypt. */
-        @Volatile var cached: Session? = null
-
-        const val ALIAS = "session"
-        const val TRANSFORM = "AES/GCM/NoPadding"
-        const val VERSION: Byte = 1
-        const val IV = 12
     }
 }

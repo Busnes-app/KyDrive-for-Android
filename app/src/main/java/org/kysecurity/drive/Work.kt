@@ -12,8 +12,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kysecurity.drive.core.ApiError
+import org.kysecurity.drive.core.IncompleteSave
+import org.kysecurity.drive.core.LocalError
+import org.kysecurity.drive.core.OutageClock
 import org.kysecurity.drive.core.TransferError
+import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
+import org.kysecurity.drive.core.judge
+import org.kysecurity.drive.core.pauses
+import org.kysecurity.drive.core.rechecked
+import org.kysecurity.drive.core.settled
 import javax.net.ssl.SSLException
 
 /**
@@ -26,10 +34,14 @@ object Work {
     /** Set by the screen showing a folder while it is resumed; called on the main thread. */
     var changed: (() -> Unit)? = null
 
+    /** Runs [block], which calls [answered] itself, and reports [done] or what went wrong. */
     fun run(context: Context, session: Session, done: String, block: () -> Unit) {
         val app = context.applicationContext
         scope.launch {
-            val text = runCatching(block).fold({ done }, { failure(app, session, it) })
+            // The block marks the outage answered itself, at the point the server's answer is
+            // complete (an upload's last call, a save's download). The local copy of a save can
+            // finish much later and must not clear a newer outage.
+            val text = runCatching(block).fold({ done }, { failure(app, session, it).text })
             withContext(Dispatchers.Main) {
                 Toast.makeText(app, text, Toast.LENGTH_LONG).show()
                 changed?.invoke()
@@ -46,25 +58,67 @@ object Work {
 /** [id] with the product name (`brand_name`) as `%1$s`, then [args]. */
 fun Context.branded(@StringRes id: Int, vararg args: Any): String = getString(id, getString(R.string.brand_name), *args)
 
+/** What a failed request means for the link, whether it [pauses] access, and what to tell the user. */
+class Failure(val verdict: Verdict, val pauses: Boolean, val text: String)
+
+/** Whether [session] is still this phone's link: an answer about an older one changes nothing. */
+private fun current(context: Context, session: Session) = SessionStore(context).load()?.token == session.token
+
+/** Whether another link has replaced [session]. Not so when there is none, or none that can be read now. */
+private fun replaced(context: Context, session: Session) = SessionStore(context).load()?.let { it.token != session.token } == true
+
+/** The server answered a request of [session], which ends an outage. */
+fun answered(context: Context, session: Session) {
+    if (current(context, session)) outageClock(context).answered()
+}
+
 /**
- * What to tell the user about [e]. A revoked phone is wiped here, whichever screen or job met
- * the answer first.
+ * Judges [e] and deletes what a confirmed revocation calls for, whichever screen or job met the
+ * answer first. Nothing else a server answers deletes anything. A pause is decided here too, so
+ * files already open in other apps end with it. Off the main thread only: a revocation is
+ * confirmed with a second request.
  */
-fun failure(context: Context, session: Session, e: Throwable): String = when {
-    e is ApiError && e.revoked -> {
-        SessionStore(context).wipe()
-        context.branded(R.string.revoked)
+fun failure(context: Context, session: Session, e: Throwable): Failure {
+    val judged = runCatching { session.api(context).judge(e) }.getOrDefault(Verdict.OTHER)
+    val revoked = judged == Verdict.UNLINKED || judged == Verdict.WIPE
+    // Trouble here must not end the job, nor be reported as done: every load goes on with it.
+    val ending = if (!revoked) null else runCatching { SessionStore(context).revoke(session.token, judged == Verdict.WIPE) }.getOrDefault(Ending.UNFINISHED)
+    val unfinished = ending == Ending.UNFINISHED
+    val mine = current(context, session)
+    val verdict = judged.settled(ending == Ending.OTHER_LINK || replaced(context, session), unfinished)
+    // Asked before a pause ends files open in other apps.
+    val plain401 = e is ApiError && e.status == 401 && !e.revoked
+    val clock = outageClock(context)
+    val shown = if (plain401 && mine) verdict.rechecked(clock) { runCatching { session.api(context).accepted() }.getOrDefault(false) } else verdict
+    val pauses = mine && shown.pauses(clock, OpenProvider::forget)
+    val text = when {
+        shown == Verdict.STALE -> context.getString(R.string.error_earlier_link)
+        unfinished -> context.getString(R.string.removal_unfinished, session.host)
+        shown == Verdict.WIPE -> context.branded(R.string.revoked)
+        shown == Verdict.UNLINKED -> context.getString(R.string.unlinked_by_server, session.host)
+        shown == Verdict.PAUSED -> context.getString(R.string.error_signed_out, session.host)
+        e is ApiError && e.status == 403 -> context.getString(R.string.error_denied)
+        e is ApiError && e.status == 404 -> context.getString(R.string.error_gone)
+        e is ApiError && e.status == 409 -> context.getString(R.string.error_conflict)
+        e is ApiError && e.status == 413 -> context.getString(R.string.error_quota)
+        e is ApiError -> context.branded(R.string.error_server, e.status)
+        e.isPinMismatch() -> context.getString(R.string.error_pin, session.host)
+        e is SSLException -> context.getString(R.string.error_certificate, session.host)
+        e is IncompleteSave -> context.getString(R.string.error_save_incomplete)
+        e is LocalError -> context.getString(R.string.error_local)
+        e is TransferError -> context.getString(R.string.error_transfer)
+        else -> context.getString(R.string.error_unreachable, session.host)
     }
-    e is ApiError && e.status == 401 -> context.getString(R.string.error_signed_out)
-    e is ApiError && e.status == 403 -> context.getString(R.string.error_denied)
-    e is ApiError && e.status == 404 -> context.getString(R.string.error_gone)
-    e is ApiError && e.status == 409 -> context.getString(R.string.error_conflict)
-    e is ApiError && e.status == 413 -> context.getString(R.string.error_quota)
-    e is ApiError -> context.branded(R.string.error_server, e.status)
-    e.isPinMismatch() -> context.getString(R.string.error_pin, session.host)
-    e is SSLException -> context.getString(R.string.error_certificate, session.host)
-    e is TransferError -> context.getString(R.string.error_transfer)
-    else -> context.getString(R.string.error_unreachable, session.host)
+    return Failure(shown, pauses, text)
+}
+
+/** The outage clock, kept across launches. Its start time is not a secret. */
+fun outageClock(context: Context): OutageClock {
+    val prefs = context.getSharedPreferences("outage", Context.MODE_PRIVATE)
+    return OutageClock(
+        since = { prefs.getLong("since", 0).takeIf { it > 0 } },
+        store = { prefs.edit().putLong("since", it ?: 0).apply() },
+    )
 }
 
 /**

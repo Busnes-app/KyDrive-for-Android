@@ -38,6 +38,19 @@ data class SharedItem(val kind: String, val id: String, val workspace: String, v
 /** A transfer whose bytes do not match what the server listed; nothing from it is kept. */
 class TransferError(message: String) : IOException(message)
 
+/** This phone could not read or store a file. It says nothing about the server. */
+open class LocalError(cause: IOException) : IOException(cause)
+
+/** The last step of a save failed, so the document the user chose may hold only part of the file. */
+class IncompleteSave(cause: IOException) : LocalError(cause)
+
+/** Runs [block], which touches only this phone's storage. */
+internal inline fun <T> onThisPhone(block: () -> T): T = try {
+    block()
+} catch (e: IOException) {
+    throw LocalError(e)
+}
+
 /** One folder's contents. */
 data class Listing(val folders: List<Folder>, val files: List<FileItem>)
 
@@ -100,7 +113,7 @@ class Drive(private val api: Api) {
     fun download(f: FileItem, out: java.io.OutputStream) {
         val conn = api.open("GET", "/api/drive/files/${seg(f.id)}/download")
         try {
-            if (conn.responseCode != 200) throw Api.error(conn.responseCode, conn.errorStream)
+            if (conn.responseCode != 200) throw Api.error(conn)
             val sha = MessageDigest.getInstance("SHA-256")
             var n = 0L
             conn.inputStream.use { input ->
@@ -130,7 +143,7 @@ class Drive(private val api: Api) {
             when (conn.responseCode) {
                 206 -> {}
                 200 -> throw TransferError("the file changed on the server")
-                else -> throw Api.error(conn.responseCode, conn.errorStream)
+                else -> throw Api.error(conn)
             }
             return conn.inputStream.use { it.readExactly(length) }
         } finally {
@@ -150,9 +163,10 @@ class Drive(private val api: Api) {
         val path = "/api/drive/upload-sessions/${seg(sid)}"
         val chunk = ByteArray(CHUNK)
         var base = 0L
-        source.use { input ->
+        var thrown = false
+        try {
             while (base < size) {
-                val len = input.readUpTo(chunk, minOf(CHUNK.toLong(), size - base).toInt())
+                val len = onThisPhone { source.readUpTo(chunk, minOf(CHUNK.toLong(), size - base).toInt()) }
                 if (len == 0) throw TransferError("the file is shorter than its size")
                 var sent = 0
                 var fails = 0
@@ -169,6 +183,18 @@ class Drive(private val api: Api) {
                     }
                 }
                 base += len
+            }
+        } catch (t: Throwable) {
+            thrown = true
+            throw t
+        } finally {
+            // Closing the picked source is this phone's business. A failure here is a local
+            // error, never a server outage, and it must not replace an error already thrown
+            // above (the server's answer, if any, stands).
+            try {
+                source.close()
+            } catch (e: IOException) {
+                if (!thrown) throw LocalError(e)
             }
         }
         return file(api.call("POST", "$path/complete"))
