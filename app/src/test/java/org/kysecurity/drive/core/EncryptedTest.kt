@@ -273,10 +273,10 @@ class EncryptedTest {
 
     @Test
     fun theServersAnswerStandsWhenThePhoneCannotReadItsMarks() {
-        special["PUT /api/drive/upload-sessions/"] = 401 to """{"error":"device_revoked","wipe":true}"""
+        special["PUT /api/drive/upload-sessions/"] = 403 to """{"error":"x","code":"org_not_active"}"""
         val d = Drive(api, failingMarks()) {}
         val e = assertThrows(ApiError::class.java) { d.upload(d.plain("w1"), "", "n", 3, null, "abc".byteInputStream()) }
-        assertTrue(e.revoked && e.wipe == true)
+        assertEquals(Verdict.INACTIVE, api.judge(e))
     }
 
     @Test
