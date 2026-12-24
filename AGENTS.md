@@ -125,6 +125,9 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
 - Scripts that use a device source `scripts/adb-limit.sh`, which gives every `adb` call a time limit
   (`ADB_LIMIT`, 60 s), so a frozen emulator fails the job within minutes. Both emulator jobs run
   their tests with `scripts/device-tests.sh`. Wrap other calls that wait for the device in `with_limit`.
+- `scripts/emulator-ready.sh` waits until the emulator's first start is over (`settle`) and closes
+  "isn't responding" windows of other apps, never one of ours (`windows`). It and its test are the
+  same files in every Android repository: change them in all.
 - **Play upload:** the last job of `release.yml`, `publish-play`, sends the signed bundle to Play's
   internal track as a draft, which somebody rolls out in the console. Without
   `PLAY_SERVICE_ACCOUNT_JSON` in the `release` environment it only warns.
