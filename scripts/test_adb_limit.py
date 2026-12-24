@@ -19,6 +19,7 @@ echo "$*" >>"$S/calls"
 case "$*" in *"$FREEZE_AT"*) touch "$S/frozen"; exec sleep 20 ;; esac
 case "$*" in
   *getprop*) echo 1 ;;
+  *get-started-user-state*) echo RUNNING_UNLOCKED ;;
 esac
 """
 # The device tests of Gradle wait for a frozen emulator as well.
