@@ -83,7 +83,8 @@ not displayed verbatim to users.
 `401` with `device_revoked` and a boolean `wipe` counts only when a second route gives the
 same answer. Then `wipe: true` erases the app's keys and data, and `wipe: false` deletes only
 the session and its keys. Any other `401` pauses access and deletes nothing, and so does an
-outage of 24 hours or one that lasts past a restart of the phone; each load tries again. A `403`
+outage of 24 hours or one that lasts past a restart of the phone; each load tries again, and so
+does the background check of `GET /api/drive/device` about every hour. A `403`
 with the `code` `org_not_active` (the organization is stopped) pauses it the same way. Other status codes map to the messages in
 [Troubleshooting](troubleshooting.md).
 

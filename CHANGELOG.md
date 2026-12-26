@@ -19,6 +19,9 @@
   with a second request first. With an erase it removes everything as before; without one it
   removes only the link and its keys. Any other refusal, or 24 hours without an answer, pauses
   access and offers **Try again**. A session the phone cannot read for a moment is kept.
+- The app asks the server about once an hour whether this phone is still linked, also when nobody opens
+  it. A phone that was revoked with an erase no longer keeps its data until the app is opened. This needs
+  two ordinary permissions, to see whether there is a network and to go on after a restart.
 - An erase or a removal that couldn't delete everything goes on each time the app opens, and the app
   says so instead of reporting it as done. Files open in other apps close after 24 hours without an
   answer, also when nothing is requested. The 24 hours run on the phone's own running time: changing

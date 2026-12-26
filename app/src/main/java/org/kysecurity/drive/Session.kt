@@ -122,6 +122,9 @@ class SessionStore internal constructor(
     /** Whether a wipe has begun and isn't finished. [load] goes on with it. */
     val wiping: Boolean get() = marker.exists()
 
+    /** Whether a revocation could remove something: a link, also one that can't be read now, or the rest of a [wipe]. */
+    val removable: Boolean get() = file.exists() || wiping
+
     private fun read(): Session? {
         if (marker.exists() && !wipe()) return null
         if (!file.exists()) return null
