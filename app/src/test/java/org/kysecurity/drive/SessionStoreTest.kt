@@ -216,6 +216,43 @@ class SessionStoreTest {
     }
 
     @Test
+    fun theHourlyCheckAsksForTheStoredLinkAndActsOnTheAnswer() {
+        val seen = mutableListOf<String>()
+        val accepted = checkAccess(store, { seen += "asked ${it.token}" }, { seen += "answered" }) { _, _ -> "failed" }
+        assertNull(accepted)
+        assertEquals(listOf("asked kyd_1", "answered"), seen)
+        assertNothingDeleted()
+        assertTrue(store.removable)
+
+        val revoked = checkAccess(store, { throw IOException("revoked") }, { seen += "wrong" }) { s, _ -> store.revoke(s.token, wipe = true) }
+        assertEquals(Ending.DONE, revoked)
+        assertFalse(store.removable)
+        assertNull(checkAccess(store, { seen += "wrong" }, { seen += "wrong" }) { _, _ -> "failed" })
+        assertEquals(2, seen.size)
+    }
+
+    @Test
+    fun theHourlyCheckFinishesAnEraseBeforeItAsks() {
+        keys.failDelete += "signing-1"
+        assertFalse(store.wipe())
+        SessionStore.cached = null
+        assertTrue(store.removable)
+        assertNull(checkAccess(store, { error("no link is left to ask for") }, {}) { _, e -> throw e })
+        assertFalse(store.wiping)
+        assertFalse(store.removable)
+        assertTrue(keys.held.isEmpty())
+    }
+
+    @Test
+    fun theHourlyCheckStaysWhileTheLinkCannotBeRead() {
+        keys.busy = true
+        assertNull(checkAccess(store, { error("nothing to ask with") }, {}) { _, e -> throw e })
+        assertTrue(store.removable)
+        keys.busy = false
+        assertNothingDeleted()
+    }
+
+    @Test
     fun aRevocationOfAnOlderLinkTouchesNothing() {
         assertEquals(Ending.OTHER_LINK, store.revoke("kyd_0", wipe = true))
         assertEquals(session, store.load())

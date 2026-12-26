@@ -75,7 +75,10 @@ fun Context.branded(@StringRes id: Int, vararg args: Any): String = getString(id
 fun Context.encryptedText(e: Encrypted): String = if (e.server) branded(R.string.encrypted_server) else getString(R.string.encrypted_workspace)
 
 /** What a failed request means for the link, whether it [pauses] access, and what to tell the user. */
-class Failure(val verdict: Verdict, val pauses: Boolean, val text: String)
+class Failure(val verdict: Verdict, val pauses: Boolean, val text: String) {
+    /** Whether the link ended with it, or access pauses. */
+    val changesAccess: Boolean get() = pauses || verdict == Verdict.UNLINKED || verdict == Verdict.WIPE
+}
 
 /** Whether [session] is still this phone's link: an answer about an older one changes nothing. */
 private fun current(context: Context, session: Session) = SessionStore(context).load()?.token == session.token

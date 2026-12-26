@@ -188,6 +188,6 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
 - `docs/agents/AGENTS.md` - detailed agent contracts; read before changing topic guidance.
 
 - `docs/agents/local-contracts.md` - Android product and documentation contracts; read before changing those areas.
-- `app/src/androidTest/` — device-only regressions: lock lifecycle and the certificate floor.
+- `app/src/androidTest/` — device-only regressions: lock lifecycle, the certificate floor and the hourly check.
 - `docs/` — the mdBook user manual (`src/`, `book.toml`) and the approved design and owner
   decisions (`DESIGN.md`).

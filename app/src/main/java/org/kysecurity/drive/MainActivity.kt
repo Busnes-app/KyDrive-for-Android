@@ -643,6 +643,7 @@ class MainActivity : SecureActivity() {
                         return@runCatching null
                     }
                     store.save(next, linking = true)
+                    AccessCheckJob.keep(applicationContext)
                     existing?.keyAlias?.takeIf { it.isNotEmpty() && it != key.alias }?.let(DeviceSigningKey::delete)
                     next
                 }.onFailure { made?.let { DeviceSigningKey.delete(it.alias) } }

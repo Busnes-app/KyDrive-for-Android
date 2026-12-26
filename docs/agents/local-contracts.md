@@ -45,7 +45,7 @@
   Until all of it is carried out, also while the session can't be read, `load` gives no session and
   goes on with it, and the app says that the clean-up isn't finished (`Ending`), never "unlinked".
   KyDrive's own `403` with the JSON `code` `org_not_active` (`Verdict.INACTIVE`) pauses access too and
-  offers only **Try again**: no new link, no retry in the background; any other 403 is about the request.
+  offers only **Try again**: no new link, no retry in the background but the hourly check; any other 403 is about the request.
   Any other 401 (`device_wipe_pending` included) pauses access, unless the device route still
   accepts the phone; each load tries again. Outages
   pause access after 24 hours of running time, or at once if the phone restarted during one
@@ -56,6 +56,11 @@
   Only a success ends a pause or an outage: after a 403, a 404 or a plain 401 the app asks the device
   route, and its yes ends the outage.
   It counts from when the server's answer is complete, not from the end of a save's local copy.
+  `AccessCheckJob` asks the device route about every hour while there is a link or an unfinished erase, also
+  when nobody opens the app and also during a pause. It goes through `failure` like every request, so it
+  deletes nothing by itself. Android refuses the job without `ACCESS_NETWORK_STATE` and
+  `RECEIVE_BOOT_COMPLETED`. `keep` reads whether it is needed and schedules or cancels it under one lock.
+  `UpdatedReceiver` starts the app after an update, so the check waits also when nobody opens it.
 - Encrypted workspaces and servers get no readable name, file or content (owner, 2026-12-23). Every
   call on files takes a `PlainWorkspace` (`core/PlainWorkspace.kt`), and only `Drive.plain` makes one,
   from a fresh `vault` and `e2e_only` and from the marks this phone kept (`SessionStore.marks`: hashes

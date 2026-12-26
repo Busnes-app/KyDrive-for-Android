@@ -21,6 +21,7 @@ class KyDriveApp : Application() {
         super.onCreate()
         AppCompatDelegate.setDefaultNightMode(Settings(this).themeMode.night)
         Lock.init(this, { SessionStore(this).wipe() }, ::enforceLock)
+        AccessCheckJob.keep(this)
         // The lock's grace period runs while no KyDrive screen is started; a rotation is not leaving.
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var started = 0

@@ -13,6 +13,10 @@ the app's local session and are not removed by any of them.
 | Unlink this phone | Tries to revoke the device, then erases local keys/session even when unreachable | Server files; remove a stale device record manually if the request failed |
 | Wrong-PIN erase threshold reached | Erases the app's local keys/session | Server files; manage the old device record in the web app |
 
+The app asks the server about once an hour whether this phone is still linked, also when you don't
+open it. Android decides the exact moment, and waits longer with an app you rarely use or while the
+phone saves power.
+
 ## Link again after sign-out
 
 Generate a fresh code for the same account and server, then [link again](linking.md).
