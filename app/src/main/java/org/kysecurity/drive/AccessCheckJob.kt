@@ -4,8 +4,10 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,10 +58,13 @@ class AccessCheckJob : JobService() {
          * Has the check wait while there is a link or an unfinished erase, and forgets it otherwise. Trouble
          * with Android's scheduler stops nothing else; the next start of the app tries again.
          */
-        fun keep(context: Context) = keep(context, wanted = SessionStore(context).removable)
+        fun keep(context: Context) = keep(context) { SessionStore(context).removable }
 
-        internal fun keep(context: Context, wanted: Boolean) {
+        /** [isWanted] is asked under the lock, so an older answer never undoes what a newer one arranged. */
+        @Synchronized
+        internal fun keep(context: Context, isWanted: () -> Boolean) {
             runCatching {
+                val wanted = isWanted()
                 val jobs = context.getSystemService(JobScheduler::class.java)
                 if (wanted == (jobs.getPendingJob(JOB_ID) != null)) return
                 if (!wanted) return jobs.cancel(JOB_ID)
@@ -71,5 +76,12 @@ class AccessCheckJob : JobService() {
                 jobs.schedule(job)
             }
         }
+    }
+}
+
+/** After an update nothing else may start the app, and a version without the check had none waiting. */
+class UpdatedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) AccessCheckJob.keep(context.applicationContext)
     }
 }
