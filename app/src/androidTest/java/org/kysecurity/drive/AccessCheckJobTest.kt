@@ -46,9 +46,12 @@ class AccessCheckJobTest {
             val asked = CountDownLatch(1)
             val slow = thread { AccessCheckJob.keep(app) { asked.countDown(); Thread.sleep(500); false } }
             assertTrue(asked.await(5, TimeUnit.SECONDS))
-            AccessCheckJob.keep(app) { true }
+            // Looked at while the newer one is asked: Android may start the check at once, and on this phone,
+            // which has no link, the check then takes itself away again.
+            var olderIsDone = false
+            AccessCheckJob.keep(app) { olderIsDone = jobs.getPendingJob(AccessCheckJob.JOB_ID) == null; true }
             slow.join()
-            assertNotNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
+            assertTrue("the older answer is carried out before the newer one is asked", olderIsDone)
         } finally {
             AccessCheckJob.keep(app) // this phone has no link
         }
