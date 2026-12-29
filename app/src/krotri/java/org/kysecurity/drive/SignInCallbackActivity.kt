@@ -27,7 +27,11 @@ class SignInCallbackActivity : Activity() {
         setIntent(Intent())
         if (link != null) {
             HostedSignIn.land(this, link)
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            // The app's own task, and over the browser's page there.
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
         }
         finish()
     }

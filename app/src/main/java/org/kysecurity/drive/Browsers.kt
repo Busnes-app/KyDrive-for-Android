@@ -25,11 +25,10 @@ internal enum class Browsers(val title: String, private val packageName: String,
 
     /** Installed, enabled, and signed by its maker now, not at some earlier time. */
     private fun genuine(pm: PackageManager): Boolean = runCatching {
-        val info = pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
-        info.applicationInfo?.enabled == true && signedBy(info.signingInfo?.apkContentsSigners.orEmpty().map { it.toByteArray() })
+        @Suppress("DEPRECATION") // its replacement needs Android 13
+        val info = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        info.applicationInfo?.enabled == true && signedOnlyBy(certificate, info.signingInfo?.apkContentsSigners.orEmpty().map { it.toByteArray() })
     }.getOrDefault(false)
-
-    internal fun signedBy(certificates: List<ByteArray>) = certificates.map(RequestSigning::sha256Hex) == listOf(certificate)
 
     companion object {
         /** What to offer: the person's own default browser alone when it is listed, else every listed one there is. */
@@ -48,3 +47,7 @@ internal enum class Browsers(val title: String, private val packageName: String,
         }
     }
 }
+
+/** Whether [certificates] are the one whose SHA-256 is [expected], and no other beside it. */
+internal fun signedOnlyBy(expected: String, certificates: List<ByteArray>): Boolean =
+    certificates.map(RequestSigning::sha256Hex) == listOf(expected)

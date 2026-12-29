@@ -54,10 +54,13 @@ class SourceRulesTest {
         assertEquals(listOf("Work.kt"), makers)
     }
 
+    /** Only krotriGithub has a build for the staging servers. */
+    private val staging = BuildConfig.BUILD_TYPE == "staging"
+
     @Test
     fun productNameComesFromTheBrandConfig() {
         // Gradle generates brand_name, app_name and operator_line per brand from brand-build*.json.
-        assertEquals("org.kysecurity.drive", BuildConfig.APPLICATION_ID)
+        assertEquals("org.kysecurity.drive" + if (staging) ".github.staging" else "", BuildConfig.APPLICATION_ID)
         assertEquals(BuildConfig.FLAVOR_brand, BuildConfig.BRAND_PROFILE)
         assertTrue(
             "unexpected flavor combination: ${BuildConfig.FLAVOR}",
@@ -124,8 +127,8 @@ class SourceRulesTest {
         if (BuildConfig.BRAND_PROFILE == "krotri") {
             assertEquals(
                 listOf(
-                    "https://drive.krotri.app",
-                    "https://id.krotri.app",
+                    if (staging) "https://drive.staging.krotri.app" else "https://drive.krotri.app",
+                    if (staging) "https://id.staging.krotri.app" else "https://id.krotri.app",
                     "https://id.demo.krotri.app/review/pair",
                     "https://drive.demo.krotri.app",
                     "https://krotri.com/eula.html",
