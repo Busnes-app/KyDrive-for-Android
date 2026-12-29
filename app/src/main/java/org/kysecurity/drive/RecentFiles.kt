@@ -1,13 +1,14 @@
 package org.kysecurity.drive
 
 import java.io.Closeable
+import java.util.concurrent.Executor
 
 /**
  * The checked files other apps were given, each with its encrypted copy on disk. Nobody says when such an app is
  * done for good, so the last [max] stay for a second look, and the oldest one that nobody reads goes.
- * Files are closed outside the lock: closing waits for a read that is under way.
+ * [closer] closes them, off the main thread: closing waits for a read that is under way, and a lock must not.
  */
-internal class RecentFiles(private val max: Int) {
+internal class RecentFiles(private val max: Int, private val closer: Executor) {
     private class Kept(val file: Closeable) {
         var readers = 0
     }
@@ -40,5 +41,5 @@ internal class RecentFiles(private val max: Int) {
         return idle.mapNotNull(files::remove)
     }
 
-    private fun closing(take: () -> List<Kept>) = synchronized(files) { take() }.forEach { it.file.close() }
+    private fun closing(take: () -> List<Kept>) = synchronized(files) { take() }.forEach { closer.execute(it.file::close) }
 }

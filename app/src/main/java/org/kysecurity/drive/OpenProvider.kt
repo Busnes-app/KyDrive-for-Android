@@ -22,6 +22,7 @@ import org.kysecurity.drive.lock.Lock
 import java.io.FileNotFoundException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Hands a file to the app the user opens it in, without a readable copy on disk. Reads of a plain file go to
@@ -125,7 +126,7 @@ class OpenProvider : ContentProvider() {
     companion object {
         private const val WINDOW = 1 shl 20
         private val opened = ConcurrentHashMap<String, Opened>()
-        private val recent = RecentFiles(max = 4)
+        private val recent = RecentFiles(max = 4, Executors.newSingleThreadExecutor { Thread(it, "close-files").apply { isDaemon = true } })
 
         // Bumped by forget(): readers opened under an older generation return nothing more.
         @Volatile private var generation = 0

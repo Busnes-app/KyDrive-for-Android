@@ -8,6 +8,7 @@ import org.kysecurity.drive.core.PlainFile
 import org.kysecurity.drive.core.ServerTrust
 import org.kysecurity.drive.core.VaultAccess
 import org.kysecurity.drive.core.VaultError
+import org.kysecurity.drive.core.VaultItem
 import org.kysecurity.drive.core.VaultKind
 import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.core.personalVault
@@ -57,8 +58,8 @@ internal class VaultHolder {
 }
 
 /** A checked file and the server's word that this phone may read it. */
-internal class OpenVaultFile(val plain: PlainFile, private val access: VaultAccess, private val stands: () -> Unit) {
-    /** Throws unless one more piece may be read now: the same link, a sign-in in time, and access confirmed lately. */
+internal class OpenVaultFile(val plain: PlainFile, private val access: VaultAccess, private val stands: () -> Unit) : AutoCloseable by plain {
+    /** Throws unless one more piece may be read now: no check refused since, the same link, a sign-in in time, and access confirmed lately. */
     fun allowed() {
         stands()
         access.require()
@@ -68,9 +69,13 @@ internal class OpenVaultFile(val plain: PlainFile, private val access: VaultAcce
 /** The encrypted workspaces of a phone that is signed in with an account. Blocking, off the main thread. */
 internal object Vaults {
     private val holder = VaultHolder()
+    private val last = LastCheck()
 
     /** Called when a link ends, is replaced or is wiped. The app's own lock doesn't: it must not stop a save. */
-    fun close() = holder.close()
+    fun close() {
+        last.end()
+        holder.close()
+    }
 
     private fun client(context: Context, session: Session): VaultClient = holder.get(session.token) {
         val clients = vaultClients ?: throw OutdatedApp()
@@ -103,24 +108,36 @@ internal object Vaults {
      */
     fun personal(context: Context, session: Session, accepted: List<String>, instead: String?): VaultScreen {
         val app = context.applicationContext
-        val vault = session.api(app).personalVault()
-        val floors = FloorsStore(app, session.org, session.userId)
-        return personalScreen(vault, onThisPhone(floors::knownVault), instead, session.userId, { onThisPhone { floors.keepVault(it) } }) {
-            check(app, session, it, VaultKind.WORKSPACE, accepted)
+        return last.check(phoneTime(app)) {
+            val vault = session.api(app).personalVault()
+            val floors = FloorsStore(app, session.org, session.userId)
+            personalScreen(vault, onThisPhone(floors::knownVault), instead, session.userId, { onThisPhone { floors.keepVault(it) } }) {
+                check(app, session, it, VaultKind.WORKSPACE, accepted)
+            }
         }
     }
+
+    /** Whether [screen] can still be drawn: its files only while their check is the newest one. */
+    fun stands(context: Context, screen: VaultScreen): Boolean = screen !is VaultScreen.Files || last.good(screen.vault, phoneTime(context))
 
     fun acceptKey(context: Context, session: Session, user: String, fingerprint: String) = client(context, session).acceptKey(user, fingerprint)
     fun confirmReduced(context: Context, session: Session, vault: String) = client(context, session).confirmReduced(vault)
     fun recheck(context: Context, session: Session) = client(context, session).recheck()
 
     /**
-     * Downloads version [number] of [file], of [size] readable bytes, and opens it once all of it is checked.
+     * Downloads the newest version of [item], a file of the personal workspace [vault], and opens it once all of it
+     * is checked. When the check behind [vault] is no longer good, the workspace is checked again first ([LastCheck]).
      * What is stored stays encrypted, and its file has no name before the first byte arrives, so it is
-     * gone however this ends. [progress] hears how many of its [sealedSize] bytes have arrived.
+     * gone however this ends. [progress] hears how many percent have arrived.
      */
-    fun open(context: Context, session: Session, vault: CheckedVault, file: String, number: Long, size: Long, progress: (Long) -> Unit = {}): OpenVaultFile {
+    fun open(context: Context, session: Session, vault: CheckedVault, item: VaultItem, progress: (Int) -> Unit = {}): OpenVaultFile {
         val app = context.applicationContext
+        return last.open(vault, item, phoneTime(app), { personal(app, session, emptyList(), null) }) { from, entry, stands ->
+            download(app, session, from, entry.id, entry.latest, checkNotNull(entry.size), stands, progress)
+        }
+    }
+
+    private fun download(app: Context, session: Session, vault: CheckedVault, file: String, number: Long, size: Long, stands: () -> Unit, progress: (Int) -> Unit): OpenVaultFile {
         val api = session.api(app)
         val temp = onThisPhone {
             if (app.cacheDir.usableSpace < sealedSize(size) + SPARE) throw IOException("not enough free space")
@@ -128,7 +145,7 @@ internal object Vaults {
         }
         val sent = phoneTime(app)
         val plain = temp.use {
-            val manifest = api.vaultDownload(vault.id, file, number, size, it, progress = progress)
+            val manifest = api.vaultDownload(vault.id, file, number, size, it, progress = { arrived -> progress((arrived * 100 / sealedSize(size)).toInt()) })
             // The library opens it by this process's own name for it, and keeps it open.
             ParcelFileDescriptor.dup(it.fd).use { fd -> vault.open(file, number, manifest, "/proc/self/fd/${fd.fd}") }
         }
@@ -143,6 +160,7 @@ internal object Vaults {
             }
         }
         return OpenVaultFile(plain, access) {
+            stands()
             val now = SessionStore(app).load()
             if (now?.token != session.token || now.signInOver(phoneTime(app))) throw IOException("the sign-in has ended")
         }

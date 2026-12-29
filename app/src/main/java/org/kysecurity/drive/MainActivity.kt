@@ -56,7 +56,6 @@ import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.core.saveTo
 import org.kysecurity.drive.core.saveVaultFile
-import org.kysecurity.drive.core.sealedSize
 import org.kysecurity.drive.core.Workspace
 import org.kysecurity.drive.core.vaultAccount
 import org.kysecurity.drive.lock.Lock
@@ -233,7 +232,7 @@ class MainActivity : SecureActivity() {
         if (!holds || store.identity(s) == null) return Loaded(null, emptyList(), null, Verdict.SIGN_IN, now)
         val top = Place(getString(if (forTab == R.id.nav_files) R.string.my_files else R.string.nav_shared), null, sealed = true)
         if (forTab != R.id.nav_files) return Loaded(top, emptyList(), null, session = now, panel = sharedInBrowser)
-        val kept = was?.takeIf { it.good(asked) } ?: KeptScreen(Vaults.personal(this, s, accepted, instead), asked)
+        val kept = was?.takeIf { it.good(asked) && Vaults.stands(this, it.screen) } ?: KeptScreen(Vaults.personal(this, s, accepted, instead), asked)
         return sealedPlace(top, path, kept, now)
     }
 
@@ -461,15 +460,15 @@ class MainActivity : SecureActivity() {
             try {
                 withContext(Dispatchers.IO) {
                     var last = 0
-                    file = Vaults.open(app, s, row.vault, row.item.id, row.item.latest, size) { arrived ->
+                    file = Vaults.open(app, s, row.vault, row.item) { now ->
                         ensureActive()
-                        val now = (arrived * 100 / sealedSize(size)).toInt()
                         if (now > last) bar.post { bar.setProgressCompat(now, true) }
                         last = now
                     }
                 }
                 lifecycle.withResumed { }
                 val opened = checkNotNull(file)
+                withContext(Dispatchers.IO) { opened.allowed() } // the app may have been away for long
                 // It may have been locked, or signed out, meanwhile.
                 if (session?.token == s.token && paused == null && !Lock.app.isLocked()) {
                     file = null // the provider closes it from here on
@@ -681,12 +680,11 @@ class MainActivity : SecureActivity() {
     /** Downloads and checks an encrypted file, then decrypts it into the document the person chose. The app's own lock doesn't stop it. */
     private fun save(row: Row.Sealed, uri: Uri) {
         val s = session ?: return
-        val size = row.item.size ?: return
         snack(getString(R.string.saving, row.name))
         val app = applicationContext
         val resolver = app.contentResolver
         Work.run(app, s, getString(R.string.saved, row.name)) {
-            val file = Vaults.open(app, s, row.vault, row.item.id, row.item.latest, size)
+            val file = Vaults.open(app, s, row.vault, row.item) // the picker may have been open for long
             file.plain.use {
                 saveVaultFile(
                     it, file::allowed,
@@ -737,7 +735,7 @@ class MainActivity : SecureActivity() {
         if (inPlace) panel = trouble(R.string.vault_trouble, failure.text)
         render()
         if (!inPlace) snack(failure.text)
-        if (e is Encrypted || e is DamagedMarks) load() // the screen says it too
+        if (e is Encrypted || e is DamagedMarks || e is NotShown) load() // the screen says it too
     }
 
     /**

@@ -278,6 +278,7 @@
     <string name="vault_note_held">This workspace is read-only on all your devices, because one of them could not record a canceled change. To keep working, a manager must move its files to a new workspace.</string>
     <string name="vault_name_unreadable">Name can\'t be read</string>
     <string name="vault_trouble">%1$s</string>
+    <string name="vault_not_shown">Your files could not be opened after a new check. Go to Files to see why.</string>
     <string name="vault_no_contents">No contents yet</string>
     <string name="opening">Opening %1$s</string>
 </resources>

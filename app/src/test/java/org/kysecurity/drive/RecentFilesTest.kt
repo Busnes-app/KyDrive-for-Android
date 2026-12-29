@@ -8,7 +8,7 @@ import org.junit.Test
 /** Encrypted copies on disk stay few, and none goes while an app reads it. */
 class RecentFilesTest {
     private val closed = mutableListOf<String>()
-    private val files = RecentFiles(max = 2)
+    private val files = RecentFiles(max = 2) { it.run() }
     private fun add(vararg names: String) = names.forEach { files.add(it) { closed += it } }
 
     @Test
@@ -55,6 +55,18 @@ class RecentFilesTest {
         files.drop("b")
         assertFalse(files.acquire("a"))
         assertEquals(listOf("a", "b"), closed)
+    }
+
+    @Test
+    fun aLockWaitsForNoFileThatIsStillRead() {
+        val later = mutableListOf<Runnable>()
+        val slow = RecentFiles(max = 2) { later += it }
+        slow.add("a") { closed += "a" }
+        slow.clear()
+        assertFalse("gone at once", slow.acquire("a"))
+        assertEquals(emptyList<String>(), closed)
+        later.forEach(Runnable::run)
+        assertEquals(listOf("a"), closed)
     }
 
     @Test
