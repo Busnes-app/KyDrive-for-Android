@@ -94,6 +94,19 @@ class SessionStoreTest {
     }
 
     @Test
+    fun aSignInReplacesOnlyTheLinkItBeganWith() {
+        val next = session.copy(token = "kyd_ro.2", keyAlias = "signing-2")
+        for (expected in listOf(null, "kyd_0")) {
+            assertThrows(IOException::class.java) { store.signedIn(expected, next) }
+            assertEquals(session, store.load())
+        }
+        assertNothingDeleted()
+        store.signedIn("kyd_1", next)
+        assertEquals(next, store.load())
+        assertFalse("signing-1" in keys.held)
+    }
+
+    @Test
     fun aFailedSigningKeyDeleteIsFinishedByTheNextLoad() {
         keys.failDelete += "signing-1"
         assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe = false))

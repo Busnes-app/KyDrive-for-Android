@@ -196,9 +196,8 @@ class SessionStore internal constructor(
      */
     fun signedIn(expected: String?, next: Session): Unit = synchronized(LOCK) {
         val old = read()
-        if (wiping) throw UnfinishedWipe()
         if (old?.token != expected || next.keyAlias !in keys.aliases()) throw IOException("the session has ended")
-        save(next, linking = true)
+        save(next, linking = true) // refuses during a wipe
         runCatching { drop(identity) }
         runCatching { drop(signIn) }
         old?.keyAlias?.takeIf { it.isNotEmpty() && it != next.keyAlias }?.let { runCatching { keys.delete(it) } }

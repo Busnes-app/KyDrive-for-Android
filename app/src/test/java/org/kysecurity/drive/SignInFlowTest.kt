@@ -20,6 +20,7 @@ import org.kysecurity.drive.core.SignInFailed
 import org.kysecurity.drive.core.SignInProblem
 import org.kysecurity.drive.core.SoftwareKey
 import org.kysecurity.drive.core.TlsPin
+import java.io.File
 import java.io.IOException
 
 /** A whole sign-in over recorded server answers, with a stand-in for the Go library. */
@@ -32,6 +33,9 @@ class SignInFlowTest {
     private val software = mutableMapOf<String, SoftwareKey>()
     private val browser = FakeBrowser()
     private lateinit var store: SessionStore
+
+    /** The leaf each connection was held to, before its first answer. */
+    private val heldTo = mutableListOf<String?>()
 
     private val signing = object : SigningKeys {
         override fun create(): Pair<String, DeviceKey> {
@@ -46,6 +50,7 @@ class SignInFlowTest {
     private fun flow(): SignInFlow {
         SessionStore.cached = null
         return SignInFlow(ORIGIN, SignInTrust(ISSUER, "client", "$ORIGIN/auth/android/callback"), browser, store, signing, { "Pixel" }) { token, key, pins ->
+            heldTo += pins.current()?.leaf
             // The leaf a real connection would pin.
             if (pins.current() == null) pins.replace(null, TlsPin.first("leaf", 1))
             Api(server.origin, token, key, pins, streamed = false)
@@ -141,6 +146,28 @@ class SignInFlowTest {
         assertEquals(setOf(next.keyAlias), signingKeys())
         assertArrayEquals("newer".toByteArray(), store.identity(next))
         assertNull("an identity belongs to one sign-in", store.identity(first))
+    }
+
+    @Test
+    fun everyStepKeepsToTheCertificateTheFirstOneSaw() {
+        signIn()
+        assertEquals(listOf(null, "leaf", "leaf"), heldTo)
+        heldTo.clear()
+        server.on(NativeAnswers.EXCHANGE, "renew")
+        signIn()
+        assertEquals(listOf("leaf", "leaf", "leaf"), heldTo)
+    }
+
+    @Test
+    fun aRenewalWithoutAnIdentityLeavesNoneBehind() {
+        signIn()
+        val identity = File(tmp.root, "no_backup/identity")
+        assertTrue(identity.exists())
+        server.on(NativeAnswers.EXCHANGE, "renew")
+        server.on(NativeAnswers.RECOVERY, "vault_recovery")
+        flow().start()
+        assertEquals(SignInProblem.NO_KEY, problem { flow().finish(LINK) })
+        assertFalse(identity.exists())
     }
 
     @Test
