@@ -107,8 +107,10 @@ class SessionStoreTest {
             assertEquals(session, store.load())
         }
         assertNothingDeleted()
+        assertEquals("a refused sign-in closed the workspaces", 0, vaults)
         store.signedIn("kyd_1", next)
         assertEquals(next, store.load())
+        assertEquals("the earlier account's workspaces stayed open", 1, vaults)
     }
 
     @Test
@@ -161,8 +163,13 @@ class SessionStoreTest {
             assertEquals("identity", store.identity(signedIn)?.decodeToString())
         }
         keys.delete("signing-2") // a wipe or a sign-in took it
+        vaults = 0
         assertThrows(LinkChanged::class.java) { store.linked(signedIn.token, byCode) }
         assertEquals(signedIn, store.load())
+        assertEquals(0, vaults)
+        keys.create("signing-2")
+        store.linked(signedIn.token, byCode)
+        assertEquals("the signed-in account's workspaces stayed open", 1, vaults)
     }
 
     @Test
