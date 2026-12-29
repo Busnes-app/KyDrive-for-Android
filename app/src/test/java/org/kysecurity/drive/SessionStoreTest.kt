@@ -238,6 +238,13 @@ class SessionStoreTest {
         assertNull(store.load())
         assertFalse(store.wiping || File(dir, "wiping").exists())
         assertEquals(emptySet<String>(), keys.held.keys)
+        // Without a PIN no key is left to tell: settings that are still stored count too.
+        full = true
+        assertFalse(store.wipe())
+        assertTrue(store.wiping && File(dir, "wiping").exists())
+        full = false
+        assertNull(store.load())
+        assertFalse(store.wiping)
     }
 
     /** The app starts again: what only the memory held is gone. */
