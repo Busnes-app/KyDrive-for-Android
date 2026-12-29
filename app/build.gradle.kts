@@ -239,9 +239,9 @@ val buildGoCore = tasks.register<Exec>("buildGoCore") {
     commandLine("bash", script.asFile.absolutePath, goCoreSource.asFile.absolutePath, goCoreNdk.get(), out)
 }
 
-// CI fails when the submodule checkout, its pinned gitlink and the commit the AAR was built from
-// disagree, or the checkout has local changes.
-tasks.register("checkGoCorePin") {
+// No Krotri APK or bundle is packaged when the submodule checkout, its pinned gitlink and the commit
+// the AAR was built from disagree, or the checkout has local changes. Tests and lint run without it.
+val checkGoCorePin = tasks.register("checkGoCorePin") {
     group = "verification"
     description = "Fails unless the built Go core AAR matches the pinned kydrive-server commit."
     dependsOn(buildGoCore)
@@ -360,6 +360,11 @@ tasks.register("resolveAndroidTestDependencies") {
             matchedUtp.sorted(),
         )
     }
+}
+
+androidComponents.onVariants(androidComponents.selector().withFlavor("brand" to "krotri")) { variant ->
+    val packaging = "package${variant.name.replaceFirstChar { it.uppercase() }}"
+    tasks.configureEach { if (name == packaging || name == "${packaging}Bundle") dependsOn(checkGoCorePin) }
 }
 
 androidComponents.onVariants { variant ->

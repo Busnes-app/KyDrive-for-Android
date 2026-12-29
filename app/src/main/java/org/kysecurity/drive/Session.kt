@@ -88,7 +88,7 @@ class SessionStore internal constructor(
     private val keys: Keys,
     /** Ends every file handed to another app. */
     private val closeFiles: () -> Unit,
-    /** Forgets the app lock and in-memory state. */
+    /** Forgets the app lock, every other preference and in-memory state. Throws while one of them is left. */
     private val forgetApp: () -> Unit,
 ) {
     constructor(context: Context) : this(
@@ -99,7 +99,10 @@ class SessionStore internal constructor(
         {
             DemoMode.exit()
             ReviewExchangeState.reset()
-            Lock.forget(context.applicationContext)
+            val app = context.applicationContext
+            val others = listOf(Settings.PREFS, OUTAGE_PREFS).map { app.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().commit() }
+            check(Lock.forget(app) && others.all { it }) { "could not clear the preferences" }
+            File(app.dataDir, "shared_prefs").takeIf { it.exists() }?.syncDirectory() // a power cut must not bring the PIN back
         },
     )
 
@@ -323,7 +326,7 @@ class SessionStore internal constructor(
      *
      * Only the safety records stay, files and keys ([FloorsStore.keepsFile], [FloorsStore.keepsKey]).
      *
-     * True once nothing else is left and the marker is gone for good. Until then [save] refuses a new link.
+     * True once nothing else is left, the PIN and settings included, and the marker is gone for good. Until then [save] refuses a new link.
      */
     fun wipe(): Boolean = synchronized(LOCK) {
         begun = true
@@ -331,13 +334,14 @@ class SessionStore internal constructor(
         unkept.clear()
         closeFiles()
         if (!mark()) return false
-        runCatching(forgetApp)
-        runCatching(::foreignKeys).getOrDefault(emptyList()).forEach { runCatching { keys.delete(it) } }
+        val forgotten = runCatching(forgetApp).isSuccess
+        // A PIN that is still stored keeps its key: without it nobody could pass the lock to finish the wipe.
+        runCatching(::foreignKeys).getOrDefault(emptyList()).filter { forgotten || it != Lock.PEPPER }.forEach { runCatching { keys.delete(it) } }
         runCatching(::copies).getOrDefault(emptyList()).forEach { it.deleteRecursively() }
         // A file whose kind can't be told now may be a safety record: it stays, and the wipe isn't finished.
         dir.listFiles().orEmpty().filter { runCatching { foreign(it) }.getOrDefault(false) }.forEach { it.deleteRecursively() }
         val done = runCatching {
-            check(copies().isEmpty() && list(dir).none(::foreign) && foreignKeys().isEmpty())
+            check(forgotten && copies().isEmpty() && list(dir).none(::foreign) && foreignKeys().isEmpty())
             (present() + dir).forEach { it.syncDirectory() }
             check(marker.delete())
             dir.syncDirectory() // a marker that came back would erase the next link

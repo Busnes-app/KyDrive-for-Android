@@ -193,22 +193,51 @@ class SessionStoreTest {
         val dir = sealed.parentFile!!
         val floors = FloorsStore(dir, keys, "org", "ana").apply { save("seen".toByteArray()) }
         val name = keys.floors().single()
-        File(dir, "$name.tmp").writeText("interrupted")
         val folder = File(dir, "floors-" + "b2".repeat(32)) // named like a record, and none
         val key = "$name.tmp" // a name that only a file of a record has
         for (erase in listOf({ store.wipe() }, { store.revoke("kyd_1", wipe = true) == Ending.DONE })) {
             assertTrue(folder.mkdir() && File(folder, "x").createNewFile())
+            File(dir, "$name.tmp").writeText("interrupted")
             keys.create(key)
             assertTrue("the record kept the erase from finishing", erase())
             assertNull(store.load())
             assertFalse(store.wiping || store.removable)
             assertEquals(setOf(name), keys.held.keys)
-            assertTrue(dir.listFiles()!!.all(FloorsStore::keepsFile))
+            assertEquals("an interrupted write stayed", listOf(name), dir.list()!!.toList())
             assertEquals("seen", floors.load().decodeToString())
             store.save(session, linking = true)
         }
         store.revoke("kyd_1", wipe = false)
         assertEquals("seen", floors.load().decodeToString())
+    }
+
+    @Test
+    fun anEraseLeavesTheSignsOfALostRecord() {
+        val dir = sealed.parentFile!!
+        val floors = FloorsStore(dir, keys, "org", "ana").apply { save("seen".toByteArray()) }
+        val record = File(dir, floors.name)
+        assertTrue(record.renameTo(File(dir, "${floors.name}.tmp")))
+        assertTrue(store.wipe())
+        assertEquals(listOf("${floors.name}.tmp"), dir.list()!!.toList())
+        assertThrows(IOException::class.java) { floors.load() }
+    }
+
+    @Test
+    fun aPinThatCouldNotBeForgottenKeepsItsKeyAndTheWipeIsNotFinished() {
+        val dir = sealed.parentFile!!
+        var full = true
+        val store = SessionStore(dir, kept.drop(1).map { it.parentFile!! }, keys, {}, { check(!full) })
+        assertFalse("the PIN is still stored", store.wipe())
+        assertTrue(store.wiping && File(dir, "wiping").exists())
+        assertEquals("nobody could pass the lock", setOf("pin-pepper"), keys.held.keys)
+        assertFalse(sealed.exists() || kept.any { it.exists() })
+        restart()
+        assertNull(store.load())
+        assertTrue(store.wiping)
+        full = false
+        assertNull(store.load())
+        assertFalse(store.wiping || File(dir, "wiping").exists())
+        assertEquals(emptySet<String>(), keys.held.keys)
     }
 
     /** The app starts again: what only the memory held is gone. */

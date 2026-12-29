@@ -163,9 +163,9 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
   `PlainWorkspace`; `EncryptedRulesTest` keeps `Session.drive` and `Drive.plain` the only ways in.
 - `PinnedTlsTest` runs `Api` against a local HTTPS server whose CA only the test trusts and
   proves a wrong leaf fails the handshake with nothing sent, and the rollover rules end to end.
-- `checkGoCorePin` fails unless the Go library was built from the committed `gocore/kydrive-server` commit, and
-  `ci-release-build` unless it is in Krotri APKs only, `arm64-v8a`, with 16 KB segments. `FloorsStoreTest` covers the
-  safety record; `GoCoreTest` runs the library over a real Keystore in `ci-lock-recreation`.
+- `checkGoCorePin` fails unless the Go library was built from the committed `gocore/kydrive-server` commit; packaging a
+  Krotri APK or bundle runs it. `ci-release-build` fails unless it is in Krotri APKs only, `arm64-v8a`, with 16 KB segments. `FloorsStoreTest` covers the
+  safety record, `ErasePreferencesTest` the PIN and settings after an erase; `GoCoreTest` runs the library over a real Keystore in `ci-lock-recreation`.
 - `checkExportedComponents<Variant>` fails unless the merged manifest exports exactly
   `allowedExportedComponents` in `app/build.gradle.kts`.
 - A new or bumped dependency means regenerating `gradle/verification-metadata.xml` with

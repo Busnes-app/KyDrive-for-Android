@@ -27,13 +27,17 @@ object Lock {
         app = AppLock(PrefsLockState(context), KeystorePepper, SystemClock::elapsedRealtime, wipe, onPinSet) { OpenProvider.forget() }
     }
 
-    /** Wiping removes the lock with everything else: there is nothing left behind it. */
-    fun forget(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+    /** Wiping removes the lock with everything else. False when the phone couldn't store that. */
+    fun forget(context: Context): Boolean {
+        val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
         app.lockNow()
+        return stored
     }
 
     internal const val PREFS = "lock"
+
+    /** The Keystore key every PIN check needs. */
+    internal const val PEPPER = "pin-pepper"
 }
 
 private class PrefsLockState(context: Context) : LockState {
@@ -79,12 +83,10 @@ private class PrefsLockState(context: Context) : LockState {
  * an unreadable verifier, not a wrong PIN.
  */
 private object KeystorePepper : Pepper {
-    private const val ALIAS = "pin-pepper"
-
     override fun mix(raw: ByteArray): ByteArray {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val key = ks.getKey(ALIAS, null) as SecretKey? ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
-            .apply { init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN).build()) }
+        val key = ks.getKey(Lock.PEPPER, null) as SecretKey? ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
+            .apply { init(KeyGenParameterSpec.Builder(Lock.PEPPER, KeyProperties.PURPOSE_SIGN).build()) }
             .generateKey()
         return Mac.getInstance("HmacSHA256").apply { init(key) }.doFinal(raw)
     }

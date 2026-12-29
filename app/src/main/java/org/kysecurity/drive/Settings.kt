@@ -26,7 +26,7 @@ enum class RailSide(val key: String) {
 
 /** Display preferences. Nothing secret lives here. */
 class Settings(context: Context) {
-    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     var themeMode: ThemeMode
         get() = ThemeMode.of(prefs.getString("theme_mode", null))
@@ -35,4 +35,8 @@ class Settings(context: Context) {
     var railSide: RailSide
         get() = RailSide.of(prefs.getString("rail_side", null))
         set(value) = prefs.edit().putString("rail_side", value.key).apply()
+
+    internal companion object {
+        const val PREFS = "settings"
+    }
 }

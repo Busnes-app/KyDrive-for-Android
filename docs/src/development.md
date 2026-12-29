@@ -38,7 +38,8 @@ Release builds of Krotri Drive run on 64-bit ARM phones only; debug builds also 
 
 To move the Go library to another server version, check out that commit in
 `gocore/kydrive-server` and commit the submodule. `./gradlew checkGoCorePin` fails unless the
-library was built from exactly the committed version.
+library was built from exactly the committed version. Building a Krotri Drive APK or bundle runs that check too;
+tests and lint don't.
 
 ## Required checks
 

@@ -71,9 +71,14 @@ internal class FloorsStore(private val dir: File, private val keys: Keys, org: S
         /** Whether an erase leaves the Keystore key called [alias]. */
         fun keepsKey(alias: String): Boolean = KEY.matches(alias)
 
-        /** Whether an erase leaves [file]: a record or a write of one, never a directory. Throws when it can't tell. */
+        /**
+         * Whether an erase leaves [file]: a record or its first write, never a directory. A later write that
+         * was interrupted goes while its record is there; without it, it is the sign that the record was lost.
+         * Throws when it can't tell.
+         */
         fun keepsFile(file: File): Boolean = FILE.matches(file.name) &&
-            Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isRegularFile
+            Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isRegularFile &&
+            !(file.name.endsWith(".tmp") && File(file.parentFile, file.name.removeSuffix(".tmp")).exists())
 
         private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     }

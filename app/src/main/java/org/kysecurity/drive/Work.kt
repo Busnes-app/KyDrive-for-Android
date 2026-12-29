@@ -151,9 +151,11 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
 /** For a phone that doesn't count its starts: a number of this process only, so a new start of the app counts as one. */
 private val unknownBoot = -Random.nextInt(1, Int.MAX_VALUE)
 
+internal const val OUTAGE_PREFS = "outage"
+
 /** The outage clock, kept across launches. Its start time is not a secret. */
 fun outageClock(context: Context): OutageClock {
-    val prefs = context.getSharedPreferences("outage", Context.MODE_PRIVATE)
+    val prefs = context.getSharedPreferences(OUTAGE_PREFS, Context.MODE_PRIVATE)
     return OutageClock(
         since = { if (prefs.contains("boot")) PhoneTime(prefs.getLong("elapsed", 0), prefs.getInt("boot", 0)) else null },
         store = { if (it == null) prefs.edit().clear().apply() else prefs.edit().putLong("elapsed", it.elapsedMs).putInt("boot", it.boot).apply() },
