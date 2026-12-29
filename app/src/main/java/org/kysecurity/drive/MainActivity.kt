@@ -766,7 +766,7 @@ class MainActivity : SecureActivity() {
     private fun linkFailure(e: Throwable, host: String): String = when {
         e is ApiError && e.status == 400 -> getString(R.string.link_expired)
         e is ApiError && e.inactive -> getString(R.string.error_org_inactive)
-        e is ApiError && e.clock -> getString(R.string.error_clock, host)
+        e is ApiError && e.clockOff -> getString(R.string.error_clock, host)
         e is ApiError -> branded(R.string.link_refused, e.status)
         e is UnfinishedWipe -> branded(R.string.link_wipe_unfinished)
         e.isPinMismatch() -> getString(R.string.error_pin, host)

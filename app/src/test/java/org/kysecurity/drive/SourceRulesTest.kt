@@ -34,6 +34,12 @@ class SourceRulesTest {
                 (name == "SecureCaptureActivity" && Regex("""secureWindow\(window\)\s*super\.onCreate""").containsMatchIn(text))
             assertTrue("$name must extend SecureActivity", secure)
         }
+        // What the brands add: only the link that ends a sign-in, which shows nothing and secures its window.
+        val added = listOf("krotri", "ky", "play", "github", "fdroid").map { File("src/$it/AndroidManifest.xml") }.filter { it.exists() }
+            .flatMap { f -> Regex("""<activity\s[^>]*android:name="([^"]+)"""").findAll(f.readText()).map { it.groupValues[1] } }
+        assertEquals(listOf(".SignInCallbackActivity"), added)
+        val callback = sources.single { it.name == "SignInCallbackActivity.kt" }.readText()
+        assertTrue("secureWindow(window)" in callback && "setContentView" !in callback)
         // Only SecureActivity itself may extend the AppCompat base directly.
         val direct = sources.filter { Regex(""":\s*AppCompatActivity\(\)""").containsMatchIn(it.readText()) }.map { it.name }
         assertEquals(listOf("SecureActivity.kt"), direct)
@@ -109,6 +115,7 @@ class SourceRulesTest {
     fun eulaAndHostedConfigOnlyInKrotriBuilds() {
         val urls = listOf(
             BuildConfig.HOSTED_SERVER,
+            BuildConfig.IDENTITY_ORIGIN,
             BuildConfig.REVIEW_PAIR_URL,
             BuildConfig.REVIEW_APP_ORIGIN,
             BuildConfig.EULA_URL,
@@ -118,6 +125,7 @@ class SourceRulesTest {
             assertEquals(
                 listOf(
                     "https://drive.krotri.app",
+                    "https://id.krotri.app",
                     "https://id.demo.krotri.app/review/pair",
                     "https://drive.demo.krotri.app",
                     "https://krotri.com/eula.html",
@@ -127,7 +135,7 @@ class SourceRulesTest {
             )
             assertEquals("Krotri Account", BuildConfig.ACCOUNT_NAME)
         } else {
-            assertEquals(listOf("", "", "", "", "https://busnes.app/privacy.html"), urls)
+            assertEquals(listOf("", "", "", "", "", "https://busnes.app/privacy.html"), urls)
             assertEquals("KyIdentity", BuildConfig.ACCOUNT_NAME)
         }
     }

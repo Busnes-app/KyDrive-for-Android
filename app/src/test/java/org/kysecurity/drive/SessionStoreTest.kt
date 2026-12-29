@@ -68,6 +68,32 @@ class SessionStoreTest {
     }
 
     @Test
+    fun aSignInsKeysAndIdentityEndWithItsLink() {
+        val used = "${DeviceSigningKey.PREFIX}a"
+        val offered = "${DeviceSigningKey.PREFIX}b"
+        for (wipe in listOf(false, true)) {
+            listOf(used, offered).forEach(keys::create)
+            val s = session.copy(token = "kyd_ro.1", keyAlias = used, org = "o1", deviceId = "d1")
+            store.signedIn(store.load()?.token, s)
+            store.saveIdentity(s.token, "identity".toByteArray())
+            store.keepSignIn(KeptSignIn(offered, "saved".toByteArray(), "leaf"))
+            SessionStore.cached = null
+            assertEquals(s, store.load())
+            assertEquals("identity", store.identity(s)?.decodeToString())
+            assertEquals(offered, store.keptSignIn()?.key)
+            assertFalse(File(sealed.parentFile, "identity").readText(Charsets.ISO_8859_1).contains("identity"))
+            assertEquals(Ending.DONE, store.revoke(s.token, wipe))
+            assertNull(store.identity(s))
+            assertNull(store.keptSignIn())
+            assertTrue(keys.held.keys.none { it in listOf(used, offered, "identity", "signin") })
+            assertTrue(sealed.parentFile!!.list()!!.none { it.startsWith("identity") || it.startsWith("signin") })
+            assertThrows(IOException::class.java) { store.saveIdentity(s.token, ByteArray(1)) }
+            assertThrows(IOException::class.java) { store.keepSignIn(KeptSignIn(offered)) }
+            assertThrows("a late sign-in undid it", IOException::class.java) { store.signedIn(null, s) }
+        }
+    }
+
+    @Test
     fun aFailedSigningKeyDeleteIsFinishedByTheNextLoad() {
         keys.failDelete += "signing-1"
         assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe = false))
