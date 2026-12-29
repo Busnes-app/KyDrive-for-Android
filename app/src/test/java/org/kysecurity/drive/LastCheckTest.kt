@@ -5,13 +5,18 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import org.kysecurity.drive.VaultScreen.Files
 import org.kysecurity.drive.core.PhoneTime
 import org.kysecurity.drive.core.PlainFile
 import org.kysecurity.drive.core.VaultItem
 import org.kysecurity.drive.core.VaultOutcome
 import org.kysecurity.drive.core.VaultVersion
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** A file is read only as long as the newest check of its workspace lets it. */
 class LastCheckTest {
@@ -26,6 +31,9 @@ class LastCheckTest {
         var closed = 0
         override fun close() { closed++ }
     }
+
+    /** A read that waits for ever fails its test. */
+    @get:Rule val limit: Timeout = Timeout.seconds(20)
 
     private val item = VaultItem("f1", folder = false, parent = "d1", live = true, latest = 3, size = 9, name = "a.txt")
     private val vault = Vault(item)
@@ -91,6 +99,95 @@ class LastCheckTest {
         assertThrows("a later good one does not bring it back", NotShown::class.java) { file.stands() }
     }
 
+    /** What [read] ends with when it starts while a check runs that then does [finish]; null when it goes on. */
+    private fun whileChecking(read: () -> Unit, finish: () -> VaultScreen): Throwable? {
+        val runs = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val check = thread(isDaemon = true) { runCatching { last.check(at) { runs.countDown(); go.await(); finish() } } }
+        assertTrue(runs.await(5, TimeUnit.SECONDS))
+        var ended: Throwable? = null
+        val reader = thread(isDaemon = true) { ended = runCatching(read).exceptionOrNull() }
+        val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (reader.state != Thread.State.WAITING && reader.isAlive && System.nanoTime() < limit) Thread.sleep(1)
+        assertEquals("it waits", Thread.State.WAITING, reader.state)
+        go.countDown()
+        reader.join(5_000)
+        check.join(5_000)
+        assertFalse("still waiting", reader.isAlive)
+        return ended
+    }
+
+    @Test
+    fun aReadWaitsForTheCheckThatRuns() {
+        shows(vault)
+        val file = open()
+        assertEquals(null, whileChecking(file.stands) { Files(vault, null) })
+        assertEquals(null, whileChecking(file.stands) { trouble(R.string.vault_busy) })
+        assertEquals(null, whileChecking(file.stands) { error("no answer") })
+        assertTrue(whileChecking(file.stands) { refused } is NotShown)
+        shows(vault)
+        assertTrue(whileChecking(open().stands) { last.end(); error("the link ended") } is NotShown)
+    }
+
+    @Test
+    fun aFileThatArrivesDuringACheckWaitsForIt() {
+        shows(vault)
+        val arrived = CountDownLatch(1)
+        val checking = CountDownLatch(1)
+        var ended: Throwable? = null
+        val opener = thread(isDaemon = true) { ended = runCatching { open(during = { arrived.countDown(); checking.await() }) }.exceptionOrNull() }
+        assertTrue(arrived.await(5, TimeUnit.SECONDS))
+        last.check(at) {
+            checking.countDown()
+            opener.join(200)
+            assertTrue("not handed over yet", opener.isAlive)
+            refused
+        }
+        opener.join(5_000)
+        assertTrue(ended is NotShown)
+        assertEquals(1, made!!.closed)
+    }
+
+    @Test
+    fun theEndOfTheLinkWakesAReadAtOnce() {
+        shows(vault)
+        val file = open()
+        last.check(at) {
+            var ended: Throwable? = null
+            val reader = thread(isDaemon = true) { ended = runCatching(file.stands).exceptionOrNull() }
+            reader.join(100)
+            assertTrue(reader.isAlive)
+            last.end()
+            reader.join(5_000)
+            assertTrue("while the check still runs", ended is NotShown)
+            Files(vault, null)
+        }
+    }
+
+    @Test
+    fun aRefusalThatALaterGoodCheckOvertookEndsNothing() {
+        lateinit var file: Opened
+        last.check(at) {
+            shows(vault)
+            file = open()
+            file.stands() // does not wait for the older one
+            refused
+        }
+        assertTrue(last.good(vault, at))
+        file.stands()
+    }
+
+    @Test
+    fun aRefusalCountsWhenTheLaterCheckFoundNothing() {
+        shows(vault)
+        val file = open()
+        last.check(at) {
+            last.check(at) { trouble(R.string.vault_busy) }
+            refused
+        }
+        assertThrows(NotShown::class.java) { file.stands() }
+    }
+
     @Test
     fun aCheckThatALaterOneOvertookIsNotTheNewest() {
         val late = Vault(item)
@@ -100,6 +197,22 @@ class LastCheckTest {
         }
         assertFalse(last.good(late, at))
         assertTrue(last.good(vault, at))
+    }
+
+    @Test
+    fun anOlderResultIsNotGoodWhileANewerCheckRuns() {
+        val runs = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        lateinit var newer: Thread
+        last.check(at) {
+            newer = thread(isDaemon = true) { last.check(at) { runs.countDown(); go.await(); refused } }
+            assertTrue(runs.await(5, TimeUnit.SECONDS))
+            Files(vault, null)
+        }
+        assertFalse(last.good(vault, at))
+        go.countDown()
+        newer.join(5_000)
+        assertFalse(last.good(vault, at))
     }
 
     @Test

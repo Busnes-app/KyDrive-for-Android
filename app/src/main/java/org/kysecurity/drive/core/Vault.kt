@@ -307,7 +307,7 @@ internal class VaultAccess(
 /**
  * Writes [file] into the document the person chose, decrypting piece by piece; no readable copy exists besides
  * that document. [allowed] throws once nothing more may be read; it is asked before the document is opened,
- * so a refusal there leaves it as it was, and before every piece. Throws [IncompleteSave] when it stops
+ * so a refusal there leaves it as it was, before every piece, and once more at the end. Throws [IncompleteSave] when it stops
  * after that. Like [saveTo], it never deletes the document.
  */
 internal fun saveVaultFile(file: PlainFile, allowed: () -> Unit, open: () -> OutputStream, documentSize: () -> Long?) {
@@ -322,6 +322,7 @@ internal fun saveVaultFile(file: PlainFile, allowed: () -> Unit, open: () -> Out
                 it.write(piece)
                 at += piece.size
             }
+            allowed()
         }
         val reported = documentSize()
         if (reported != null && reported != file.size) throw IOException("the document has $reported bytes instead of ${file.size}")

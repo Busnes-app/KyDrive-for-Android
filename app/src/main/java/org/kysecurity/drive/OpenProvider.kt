@@ -55,7 +55,9 @@ class OpenProvider : ContentProvider() {
         val fetch = o.reader(app)
         // The generation recorded when the URI was made: a wipe at any point after that,
         // even between the lookup above and here, leaves this reader dead.
-        val range = RangeReader(o.size, WINDOW, { generation == o.generation && open(app) && o.held(app) && o.allowed() }, fetch)
+        val ours = { generation == o.generation && open(app) }
+        // Asking may take a while, and the app may be locked meanwhile.
+        val range = RangeReader(o.size, WINDOW, { ours() && o.held(app) && o.allowed() && ours() }, fetch)
         val storage = app.getSystemService(StorageManager::class.java)
         return try {
             storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, Reader(o.size, range, done), handler)

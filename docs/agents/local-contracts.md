@@ -130,7 +130,8 @@
   open and a restored copy ask before anything shows. A refusal is checked again on every load and never replaced by a failed request.
 - `LastCheck` holds the newest result of a personal check. `Vaults.open` uses a screen's workspace only while that result is good,
   and checks again otherwise. A question or a refusal, found by any later check, ends every file and save from an earlier one.
-  Trouble ends nothing. `KeptScreen` is only what the screen draws, and is dropped when `Vaults.stands` says so.
+  Trouble ends nothing. While a check runs, every read and save waits for it (`stands`; never on the main thread or inside a check).
+  When checks overlap, the newest one that said something counts. A second question (`sure`) closes with the panel it is about. `KeptScreen` is only what the screen draws, and is dropped when `Vaults.stands` says so.
 - A signed-in phone reads only its own workspace: no plain route, no change, no list of what others share.
 - An encrypted file given to another app is closed when it is the oldest of more than four that nobody reads
   (`RecentFiles`), and by everything that calls `OpenProvider.forget`. The newest one never goes to make room: its app may not have opened it yet.

@@ -59,7 +59,7 @@ internal class VaultHolder {
 
 /** A checked file and the server's word that this phone may read it. */
 internal class OpenVaultFile(val plain: PlainFile, private val access: VaultAccess, private val stands: () -> Unit) : AutoCloseable by plain {
-    /** Throws unless one more piece may be read now: no check refused since, the same link, a sign-in in time, and access confirmed lately. */
+    /** Throws unless one more piece may be read now, after any check that runs: none refused since, the same link, a sign-in in time, and access confirmed lately. */
     fun allowed() {
         stands()
         access.require()

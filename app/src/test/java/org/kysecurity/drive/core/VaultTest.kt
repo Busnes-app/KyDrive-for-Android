@@ -454,9 +454,11 @@ class VaultTest {
     fun aSaveStopsBeforeThePieceThatIsNoLongerAllowed() {
         val out = ByteArrayOutputStream()
         var asks = 0
-        // Once before the document is opened, then before every piece.
+        // Once before the document is opened, then before every piece, and at the end.
         assertThrows(IncompleteSave::class.java) { saveVaultFile(Plain(data), { if (++asks == 3) throw IOException("ended") }, { out }, { null }) }
         assertEquals(PlainFile.PIECE, out.size())
+        asks = 0
+        assertThrows(IncompleteSave::class.java) { saveVaultFile(Plain(data), { if (++asks == 5) throw IOException("ended") }, { ByteArrayOutputStream() }, { null }) }
         assertThrows(IncompleteSave::class.java) { saveVaultFile(Plain(data, broken = 1), {}, { ByteArrayOutputStream() }, { null }) }
         val full = object : OutputStream() {
             override fun write(b: Int) = throw IOException("full")

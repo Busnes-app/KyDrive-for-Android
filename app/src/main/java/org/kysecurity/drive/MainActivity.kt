@@ -72,6 +72,13 @@ class MainActivity : SecureActivity() {
     private var blocked: Exception? = null
     /** What stands in place of the files of an encrypted workspace, or null. */
     private var panel: VaultScreen.Panel? = null
+        set(value) {
+            if (value !== field) asking?.dismiss()
+            field = value
+        }
+
+    /** The second question about [panel]. It goes when the panel does: the answer would be to something else. */
+    private var asking: Dialog? = null
     /** Whether the place on screen was listed, so that no rows means an empty folder. */
     private var listed = false
     /** The last check's result while it is good. */
@@ -344,8 +351,10 @@ class MainActivity : SecureActivity() {
 
     private fun sure(title: Int, text: Int, yes: Int, then: () -> Unit) {
         val token = session?.token
-        MaterialAlertDialogBuilder(this).setTitle(title).setMessage(text).setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(yes) { _, _ -> if (session?.token == token) then() }.show()
+        val about = panel
+        asking?.dismiss()
+        asking = MaterialAlertDialogBuilder(this).setTitle(title).setMessage(text).setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(yes) { _, _ -> if (session?.token == token && panel === about) then() }.show()
     }
 
     /** Takes the panel away and checks the workspace again. */
