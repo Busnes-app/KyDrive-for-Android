@@ -167,11 +167,20 @@ class MainActivity : SecureActivity() {
     private fun refresh() {
         val loaded = store.load()
         val nowDemo = loaded == null && DemoMode.active
-        if (loaded != session || nowDemo != demoActive) setSession(loaded, nowDemo)
+        // The token names the link; what else changes in the session leaves the screen as it is.
+        if (loaded?.token != session?.token || nowDemo != demoActive) setSession(loaded, nowDemo) else session = loaded
         // Before anything is drawn, and without waiting for the next request to fail.
-        if (session != null && paused == null && outageClock(this).overdue()) paused = Verdict.OUTAGE
+        if (paused == null) paused = timeUp()
         render()
         load()
+    }
+
+    /** The pause this phone's own clock calls for, whatever the server says or while it says nothing. */
+    private fun timeUp(): Verdict? = when {
+        session == null -> null
+        session?.signInOver(phoneTime(this)) == true -> Verdict.SIGN_IN
+        outageClock(this).overdue() -> Verdict.OUTAGE
+        else -> null
     }
 
     override fun onPause() {
@@ -184,12 +193,14 @@ class MainActivity : SecureActivity() {
     private var keyAsked = false
 
     /** A load the server answered: its [place], and the [rows] or why there are none. */
-    private class Loaded(val place: Place?, val rows: List<Row>, val blocked: Exception?, val paused: Verdict? = null)
+    private class Loaded(val place: Place?, val rows: List<Row>, val blocked: Exception?, val paused: Verdict? = null, val session: Session? = null)
 
     /** A signed-in link has no plain files, and this version does not open encrypted ones. */
     private fun signedIn(s: Session): Loaded {
+        val asked = phoneTime(this)
         s.api(this).vaultAccount()
-        return Loaded(null, emptyList(), Encrypted(server = true), if (store.identity(s) == null) Verdict.SIGN_IN else null)
+        val holds = store.signInConfirmed(s.token, asked)
+        return Loaded(null, emptyList(), Encrypted(server = true), if (holds && store.identity(s) != null) null else Verdict.SIGN_IN, store.load()?.takeIf { it.token == s.token })
     }
 
     private fun backend(s: Session?, demo: Boolean): DriveBackend =
@@ -225,6 +236,7 @@ class MainActivity : SecureActivity() {
             if (session != s || demoActive != demo || tab != forTab) return@launch
             result.onSuccess { loaded ->
                 paused = loaded.paused
+                loaded.session?.let { session = it }
                 outageClock(this@MainActivity).answered()
                 blocked = loaded.blocked
                 if (place == null && loaded.place != null) stack += if (forTab == R.id.nav_files) loaded.place else loaded.place.copy(title = getString(R.string.nav_shared))
@@ -522,7 +534,10 @@ class MainActivity : SecureActivity() {
             // The link ended, here or in a job that met the answer first.
             stored?.token != s.token -> setSession(stored)
             failure.pauses -> paused = failure.verdict
-            accepted -> paused = null
+            accepted -> {
+                session = stored
+                paused = timeUp()
+            }
         }
         render()
         snack(failure.text)
@@ -718,7 +733,7 @@ class MainActivity : SecureActivity() {
                     val existing = store.load()
                     if (store.unfinished) throw UnfinishedWipe()
                     // The key exists before the code is spent, so the token is never usable unsigned.
-                    val key = DeviceSigningKey.create().also { made = it }
+                    val key = store.keyForCode { DeviceSigningKey.create().also { made = it }.alias }.let { checkNotNull(made) }
                     // The link's pin when it has one, else the leaf the redemption meets.
                     val pins = MemoryPins(link.pin?.let { TlsPin.first(it, System.currentTimeMillis() / 1000) })
                     val linked = driveApi(link.origin, key = key, pins = pins).redeem(link.code, deviceName(this@MainActivity))
@@ -741,7 +756,7 @@ class MainActivity : SecureActivity() {
                     }
                     AccessCheckJob.keep(applicationContext)
                     next
-                }.onFailure { made?.let { DeviceSigningKey.delete(it.alias) } }
+                }.onFailure { made?.let { DeviceSigningKey.delete(it.alias) } }.also { made?.let { store.codeDone(it.alias) } }
             }
             linking = false
             result.onSuccess { next ->
