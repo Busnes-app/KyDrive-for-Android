@@ -11,12 +11,12 @@ import org.kysecurity.drive.core.VaultError
 import org.kysecurity.drive.core.VaultKind
 import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.core.sealedSize
+import org.kysecurity.drive.core.unnamed
 import org.kysecurity.drive.core.vaultAccess
 import org.kysecurity.drive.core.vaultAccount
 import org.kysecurity.drive.core.vaultDownload
 import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
 
 /**
  * Keeps one [VaultClient] for the sign-in with a given token. [close] is called under the session's lock, so
@@ -110,12 +110,7 @@ internal object Vaults {
         val api = session.api(app)
         val temp = onThisPhone {
             if (app.cacheDir.usableSpace < sealedSize(size) + SPARE) throw IOException("not enough free space")
-            val name = File.createTempFile("sealed", null, app.cacheDir)
-            try {
-                RandomAccessFile(name, "rw")
-            } finally {
-                name.delete()
-            }
+            unnamed(File.createTempFile("sealed", null, app.cacheDir))
         }
         val sent = phoneTime(app)
         val plain = temp.use {

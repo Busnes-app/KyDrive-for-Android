@@ -124,7 +124,7 @@ class GoCoreTest {
                 update("message".toByteArray())
                 verify(key.signDigest(digest))
             })
-            val client = checkNotNull(vaultClients).open(identity, floors, Api("https://127.0.0.1:1", "kyd_ro.t", key), key, trust)
+            val client = checkNotNull(vaultClients).open(identity, floors, driveApi("https://127.0.0.1:1", "kyd_ro.t", key), key, trust)
             val e = assertThrows(IOException::class.java) { client.check("00000000-0000-4000-8000-000000000001", VaultKind.WORKSPACE, emptyList()) }
             assertFalse("no answer must stay no answer: $e", e is VaultError || e is LocalError)
             client.close()
@@ -139,7 +139,7 @@ class GoCoreTest {
     fun aClientNeedsTheServersKeys() {
         val key = DeviceSigningKey.create()
         try {
-            val api = Api("https://127.0.0.1:1", "kyd_ro.t", key)
+            val api = driveApi("https://127.0.0.1:1", "kyd_ro.t", key)
             assertThrows(VaultError::class.java) { checkNotNull(vaultClients).open(identity, floors, api, key, ServerTrust("https://id.example", "")) }
         } finally {
             AndroidKeys.delete(key.alias)

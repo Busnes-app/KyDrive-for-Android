@@ -114,14 +114,16 @@
 - `Vaults` is the only way to an encrypted workspace. It keeps one `VaultClient` per link token, with the keys in
   memory; `SessionStore` closes it, under its own lock, whenever a link ends, changes or is wiped, so
   `VaultHolder` never asks the session while it holds its lock. The app's own lock doesn't close it: a
-  save goes on. The keys the app trusts are compiled in from `app/trust/<server>.json`. An empty witness
+  save goes on. Closing it closes every open file and takes the keys from every workspace the app still
+  holds. The keys the app trusts are compiled in from `app/trust/<server>.json`. An empty witness
   key, or a server that names others, refuses with "update the app"; the app never takes a key from a server.
 - An outcome of the Go library deletes nothing. One about the link becomes an `ApiError` and goes through `judge`
   like any answer (`VaultOutcome.requireLink`). An error of the library proves nothing about a workspace.
 - An encrypted file is stored encrypted only, in a file without a name, and read piece by piece in
   memory. Every piece passes `OpenVaultFile.allowed`: the same link, a sign-in in time, and the
   server's word on this workspace, asked after 5 minutes and at most 10 minutes old (`VaultAccess`). A refusal
-  ends the file for good; no answer only until the next good one.
+  ends the file for good; no answer only until the next good one. A file that keeps its name isn't used (`unnamed`).
+- Requests for encrypted workspaces have a limit for the whole answer (`Deadline`), not only for a silence.
 - `FloorsStore.phoneId` is this phone's lasting place in the account's record of its devices. It stays with the
   safety record, so signing in again does not use up another place.
 - A save downloads and checks the file in an unnamed temporary file first, and only then replaces

@@ -138,28 +138,31 @@ class Api(
         open("PUT", path, mapOf("Content-Type" to "application/octet-stream", "Content-Range" to range), buf, off, len).answer { }
     }
 
-    /** One request whose answer is read whatever its status, up to [limit] bytes. */
-    internal fun fetch(method: String, path: String, headers: Map<String, String>, body: ByteArray?, limit: Long): RawAnswer {
-        val conn = open(method, path, headers, body)
+    /** One request whose answer is read whatever its status, up to [limit] bytes and for at most [ms]. */
+    internal fun fetch(method: String, path: String, headers: Map<String, String>, body: ByteArray?, limit: Long, ms: Long = ANSWER_MS): RawAnswer = Deadline(ms).use { deadline ->
+        val conn = open(method, path, headers, body, deadline = deadline)
         try {
             val status = conn.responseCode
-            val bytes = (if (status >= 400) conn.errorStream else conn.inputStream)?.use { it.bytes(limit, ::AnswerTooLarge) } ?: ByteArray(0)
+            val bytes = (if (status >= 400) conn.errorStream else conn.inputStream)?.use { it.bytes(limit, ::AnswerTooLarge, deadline::check) } ?: ByteArray(0)
             val error = if (status in 200..299) null else error(status, conn.url.path, runCatching { parse(bytes.toString(Charsets.UTF_8)) }.getOrNull())
-            return RawAnswer(status, conn.getHeaderFieldInt("Retry-After", 0).coerceAtLeast(0), bytes, error)
+            RawAnswer(status, conn.getHeaderFieldInt("Retry-After", 0).coerceAtLeast(0), bytes, error)
         } finally {
             conn.disconnect()
         }
     }
 
-    /** Opens [path] with [headers], signed when there is a key, sends [len] bytes of [body] from [off] and reads the status. */
-    internal fun open(method: String, path: String, headers: Map<String, String> = emptyMap(), body: ByteArray? = null, off: Int = 0, len: Int = body?.size ?: 0): HttpURLConnection {
+    /**
+     * Opens [path] with [headers], signed when there is a key, sends [len] bytes of [body] from [off] and reads the
+     * status. The caller closes [deadline] when it has read the answer.
+     */
+    internal fun open(method: String, path: String, headers: Map<String, String> = emptyMap(), body: ByteArray? = null, off: Int = 0, len: Int = body?.size ?: 0, deadline: Deadline? = null): HttpURLConnection {
         val pin = pins.current()
         val conn = try {
-            send(method, path, headers, body, off, len, pin?.leaf, credentials = true)
+            send(method, path, headers, body, off, len, pin?.leaf, credentials = true, deadline)
         } catch (e: IOException) {
-            if (pin == null || !e.isPinMismatch() || !roll(pin)) throw e
+            if (pin == null || !e.isPinMismatch() || !roll(pin, deadline)) throw e
             // The one retry: a server flapping between leaves fails here instead of rolling again.
-            send(method, path, headers, body, off, len, pins.current()?.leaf ?: throw e, credentials = true)
+            send(method, path, headers, body, off, len, pins.current()?.leaf ?: throw e, credentials = true, deadline)
         }
         if (pin == null && conn.responseCode in 200..299) conn.leaf()?.let { pins.replace(null, TlsPin.first(it, now())) }
         return conn
@@ -184,13 +187,13 @@ class Api(
      * trust and the certificate floor. True when the stored pin moved (here or by a concurrent call) and the request is
      * worth one retry. Serialized so one renewal costs one fetch.
      */
-    private fun roll(failed: TlsPin): Boolean = synchronized(ROLL) { rollLocked(failed) }
+    private fun roll(failed: TlsPin, deadline: Deadline?): Boolean = synchronized(ROLL) { rollLocked(failed, deadline) }
 
-    private fun rollLocked(failed: TlsPin): Boolean {
+    private fun rollLocked(failed: TlsPin, deadline: Deadline?): Boolean {
         val stored = pins.current() ?: return false
         if (stored != failed) return stored.leaf != failed.leaf
         if (stored.identityKey == null) return false
-        val conn = send("GET", "/api/devices/tls-pin", emptyMap(), null, 0, 0, null, credentials = false)
+        val conn = send("GET", "/api/devices/tls-pin", emptyMap(), null, 0, 0, null, credentials = false, deadline)
         val next = try {
             val observed = conn.leaf()
             if (conn.responseCode != 200 || observed == null) return false
@@ -204,9 +207,11 @@ class Api(
     }
 
     /** A connection pinned to [pin] (null: platform trust and strength floor). Without [credentials] it carries no token and no signature. */
-    private fun send(method: String, path: String, headers: Map<String, String>, body: ByteArray?, off: Int, len: Int, pin: String?, credentials: Boolean): HttpURLConnection {
+    private fun send(method: String, path: String, headers: Map<String, String>, body: ByteArray?, off: Int, len: Int, pin: String?, credentials: Boolean, deadline: Deadline? = null): HttpURLConnection {
+        deadline?.check()
         val url = URI(origin + path).toURL()
         val conn = url.openConnection() as HttpURLConnection
+        deadline?.watch(conn)
         try {
             if (conn is HttpsURLConnection) {
                 checkNotNull(tls) { "an HTTPS Api was built without a certificate floor" }.secure(conn, pin)
@@ -246,6 +251,9 @@ class Api(
 
     companion object {
         private const val MAX_JSON = 8 shl 20
+
+        /** As long as the Go library gives a whole check, so that this ends no answer it still waits for. */
+        private const val ANSWER_MS = 15 * 60 * 1000L
         private const val DEVICE = "/api/drive/device"
         private val ROLL = Any()
         private fun HttpURLConnection.leaf(): String? =
@@ -273,11 +281,12 @@ class Api(
         private fun InputStream.readBounded(max: Int, tooLarge: () -> IOException = { IOException("KyDrive's answer is too large") }): String =
             bytes(max.toLong(), tooLarge).toString(Charsets.UTF_8)
 
-        private fun InputStream.bytes(max: Long, tooLarge: () -> IOException): ByteArray {
+        private fun InputStream.bytes(max: Long, tooLarge: () -> IOException, check: () -> Unit = {}): ByteArray {
             val out = java.io.ByteArrayOutputStream()
             val buf = ByteArray(8192)
             while (true) {
                 val n = read(buf)
+                check()
                 if (n < 0) break
                 out.write(buf, 0, n)
                 if (out.size() > max) throw tooLarge()

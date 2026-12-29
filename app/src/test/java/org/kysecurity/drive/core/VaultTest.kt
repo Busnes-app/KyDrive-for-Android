@@ -14,11 +14,15 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.util.Base64
+import kotlin.concurrent.thread
 
 /** What the app does around the Go library's checks: the requests, the limits on access, and a save. */
 class VaultTest {
@@ -191,6 +195,62 @@ class VaultTest {
         download(10)
         body = ByteArray(sealedSize(10).toInt() + 1)
         assertThrows(TransferError::class.java) { download(10) }
+    }
+
+    /** A server that sends [head] at once and then a byte every 20 ms, for ever. Null: never a whole header. */
+    private fun <T> dripping(head: String?, ask: (Api) -> T): T = ServerSocket(0, 8, InetAddress.getLoopbackAddress()).use { socket ->
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) {
+                    val client = socket.accept()
+                    thread(isDaemon = true) {
+                        runCatching {
+                            client.use {
+                                val out = it.getOutputStream()
+                                out.write("HTTP/1.1 200 OK\r\n${head ?: "X-Slow: "}".toByteArray())
+                                while (true) {
+                                    out.write('a'.code)
+                                    out.flush()
+                                    Thread.sleep(20)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ask(Api("http://127.0.0.1:${socket.localPort}", "kyd_ro.t", streamed = false))
+    }
+
+    @Test(timeout = 30_000)
+    fun aSlowAnswerEnds() {
+        val body = "Content-Length: 1000000\r\nKydrive-Vault-Revision: e30\r\n\r\n"
+        for (head in listOf(null, body)) {
+            dripping(head) { slow ->
+                val answer = assertThrows(IOException::class.java) { slow.fetch("GET", "/api/x", emptyMap(), null, 1_000_000, ms = 300) }
+                assertEquals("$head", Verdict.OUTAGE, slow.judge(answer))
+                val file = assertThrows(IOException::class.java) {
+                    RandomAccessFile(tmp.newFile(), "rw").use { slow.vaultDownload("v", "f", 3, 1_000_000, it, ms = 300) }
+                }
+                assertEquals("$head", Verdict.OUTAGE, slow.judge(file))
+            }
+        }
+        dripping(null) { slow -> assertThrows(IOException::class.java) { slow.vaultAccess("v", ms = 300) } }
+        assertEquals("a gigabyte may take over a day at 8 KB a second", 120_000 + 125_000_000L, downloadMs(1_000_000_000))
+    }
+
+    @Test
+    fun aTemporaryFileLosesItsNameOrIsNotUsed() {
+        val named = tmp.newFile()
+        unnamed(named).use {
+            assertFalse(named.exists())
+            it.write(1)
+        }
+        val stuck = object : File(tmp.newFile().path) {
+            override fun delete() = false
+        }
+        assertThrows(IOException::class.java) { unnamed(stuck) }
+        assertThrows(IOException::class.java) { unnamed(File(tmp.root, "none/x")) }
     }
 
     @Test

@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.Closeable
+import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.io.RandomAccessFile
@@ -146,8 +147,8 @@ private const val FORMAT = "KyDrive-Vault-Format"
 private val vaultHeaders = mapOf(FORMAT to "2")
 
 /** Asks whether this phone may still read [vault]. Returns only for the server's yes. */
-internal fun Api.vaultAccess(vault: String) {
-    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/notices", vaultHeaders)
+internal fun Api.vaultAccess(vault: String, ms: Long = 60_000): Unit = Deadline(ms).use {
+    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/notices", vaultHeaders, deadline = it)
     try {
         if (conn.responseCode != 200) throw Api.error(conn)
     } finally {
@@ -158,13 +159,31 @@ internal fun Api.vaultAccess(vault: String) {
 /** At least the bytes a version of [plain] readable bytes has when encrypted: age's header, a nonce, and a tag per 64 KiB. */
 internal fun sealedSize(plain: Long): Long = 1627 + 16 + plain + 16 * (plain / 65_536 + 2)
 
+/** How long a download of [sealed] bytes may take: two minutes, and one second for every 8 KB. */
+internal fun downloadMs(sealed: Long): Long = 120_000 + sealed / 8
+
+/** Opens [name], a new empty file, and takes its name away: it is gone once closed, also when the app is killed. */
+internal fun unnamed(name: File): RandomAccessFile {
+    val file = try {
+        RandomAccessFile(name, "rw")
+    } catch (e: IOException) {
+        name.delete()
+        throw e
+    }
+    if (!name.delete()) {
+        file.close()
+        throw IOException("a temporary file kept its name")
+    }
+    return file
+}
+
 /**
  * Downloads version [number] of [file], still encrypted, into [into], and returns the signed manifest sent
  * with it. Nothing here is checked yet: the Go library compares every byte before it reads any.
  */
-internal fun Api.vaultDownload(vault: String, file: String, number: Long, plain: Long, into: RandomAccessFile): ByteArray {
+internal fun Api.vaultDownload(vault: String, file: String, number: Long, plain: Long, into: RandomAccessFile, ms: Long = downloadMs(sealedSize(plain))): ByteArray = Deadline(ms).use { deadline ->
     require(number > 0 && plain >= 0)
-    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/files/${Api.enc(file)}/versions/$number", vaultHeaders)
+    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/files/${Api.enc(file)}/versions/$number", vaultHeaders, deadline = deadline)
     try {
         if (conn.responseCode != 200) throw Api.error(conn)
         val manifest = conn.getHeaderField("Kydrive-Vault-Revision") ?: throw TransferError("the file came without its manifest")
@@ -178,13 +197,14 @@ internal fun Api.vaultDownload(vault: String, file: String, number: Long, plain:
         conn.inputStream.use {
             while (true) {
                 val n = it.read(buf)
+                deadline.check()
                 if (n < 0) break
                 left -= n
                 if (left < 0) throw TransferError("the file is longer than the workspace says")
                 onThisPhone { into.write(buf, 0, n) }
             }
         }
-        return decoded
+        decoded
     } finally {
         conn.disconnect()
     }
