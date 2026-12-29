@@ -70,6 +70,9 @@ enum class Ending {
 /** A new link has to wait: what the last one's end calls for isn't finished ([SessionStore.unfinished]). */
 class UnfinishedWipe : IOException("the last wipe is not finished")
 
+/** The phone's link is not the one a new link was to replace ([SessionStore.linked]). */
+class LinkChanged : IOException("the link changed meanwhile")
+
 /**
  * A sign-in between its start and its end: the alias of the signing key it offers, the browser half
  * ([BrowserSignIn.save]; null once a link was accepted) and the server's leaf met at the start. It
@@ -229,6 +232,27 @@ class SessionStore internal constructor(
     }
 
     /**
+     * Stores [next], which a code made, in place of the session holding [expected] (null: there was
+     * none). One that a sign-in stored meanwhile is not replaced, and a key that a wipe took makes no
+     * link. What an earlier sign-in left goes first: a link made with a code has no vault identity, and
+     * while the old one can't be deleted nothing is stored.
+     */
+    fun linked(expected: String?, next: Session): Unit = synchronized(LOCK) {
+        val old = read()
+        if (unfinished) throw UnfinishedWipe()
+        if (old != null && old.token != expected || next.keyAlias !in keys.aliases()) throw LinkChanged()
+        val offered = offeredKey()
+        try {
+            drop(identity)
+        } catch (e: Exception) {
+            throw IOException("could not delete the last identity", e)
+        }
+        save(next, linking = true)
+        runCatching { drop(signIn) }
+        listOfNotNull(offered, old?.keyAlias).filter { it.isNotEmpty() && it != next.keyAlias }.forEach { runCatching { keys.delete(it) } }
+    }
+
+    /**
      * Deletes what earlier sign-ins of this phone left: every signing key but [s]'s own and the
      * [offered] one, and without that the finished sign-in too. What fails is tried again by each
      * later step of a sign-in, and by the end of the link.
@@ -240,13 +264,15 @@ class SessionStore internal constructor(
     }
 
     /**
-     * The signing keys the next sign-in may offer again, the last offered one first. Without a readable
-     * [keptSignIn] any other key but the session's may be the one a lost answer left at the server.
+     * The signing key the last unfinished sign-in offered, which the server may hold since: the next one
+     * offers it again. Known also while the rest of [keptSignIn] can't be read. Null when there is none.
      */
-    internal fun offerable(): List<String> = synchronized(LOCK) {
+    internal fun offerable(): String? = synchronized(LOCK) {
         val own = read()?.keyAlias
-        listOfNotNull(keptSignIn()?.key).ifEmpty { signingKeys() }.filter { it != own }
+        offeredKey()?.takeIf { it != own }
     }
+
+    private fun offeredKey(): String? = runCatching { JSONObject(signIn.readText()).getString("key") }.getOrNull()?.takeIf { it.startsWith(DeviceSigningKey.PREFIX) }
 
     private fun signingKeys() = keys.aliases().filter { it.startsWith(DeviceSigningKey.PREFIX) }
 
@@ -270,28 +296,32 @@ class SessionStore internal constructor(
     /** The sign-in this phone waits for or last tried; null when there is none, or none that can be read now. */
     internal fun keptSignIn(): KeptSignIn? = synchronized(LOCK) {
         runCatching {
-            val json = JSONObject(unseal(checkNotNull(keys.get(SIGN_IN)), signIn.readBytes()).toString(Charsets.UTF_8))
+            val sealed = Base64.getDecoder().decode(JSONObject(signIn.readText()).getString("sealed"))
+            val json = JSONObject(unseal(checkNotNull(keys.get(SIGN_IN)), sealed).toString(Charsets.UTF_8))
             KeptSignIn(json.getString("key"), json.optString("saved").ifEmpty { null }?.let(Base64.getDecoder()::decode), json.optString("leaf").ifEmpty { null })
         }.getOrNull()
     }
 
-    /** Stores [kept], unless a wipe took its signing key meanwhile. */
+    /** Stores [kept], unless a wipe took its signing key meanwhile. The key's name, no secret, stays readable without the Keystore. */
     internal fun keepSignIn(kept: KeptSignIn): Unit = synchronized(LOCK) {
         val s = read()
         if (wiping) throw UnfinishedWipe()
         if (kept.key !in keys.aliases()) throw IOException("the sign-in has ended")
-        store(signIn, JSONObject().put("key", kept.key).put("saved", kept.saved?.let(Base64.getEncoder()::encodeToString).orEmpty()).put("leaf", kept.leaf.orEmpty()))
+        store(signIn, JSONObject().put("key", kept.key).put("saved", kept.saved?.let(Base64.getEncoder()::encodeToString).orEmpty()).put("leaf", kept.leaf.orEmpty())) {
+            JSONObject().put("key", kept.key).put("sealed", Base64.getEncoder().encodeToString(it)).toString().toByteArray()
+        }
         s?.let { sweep(it, kept.key) }
     }
 
-    /** Replaces [target] whole, under a new Keystore key of the same name. */
-    private fun store(target: File, json: JSONObject) {
+    /** Replaces [target] whole and for good, under a new Keystore key of the same name. [wrap] makes the file from what is sealed. */
+    private fun store(target: File, json: JSONObject, wrap: (ByteArray) -> ByteArray = { it }) {
         val tmp = File(dir, "${target.name}.tmp")
         tmp.outputStream().use {
-            it.write(seal(keys.create(target.name), json.toString().toByteArray()))
+            it.write(wrap(seal(keys.create(target.name), json.toString().toByteArray())))
             it.fd.sync()
         }
         check(tmp.renameTo(target)) { "could not store ${target.name}" }
+        dir.syncDirectory()
     }
 
     /** Deletes a file of [store], its key first. */
@@ -420,12 +450,12 @@ class SessionStore internal constructor(
         return runCatching {
             // The signing key goes first: without it, a session file that stays can't be used.
             if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
-            // A sign-in's identity and any other signing key it offered go too.
-            if (s.signedIn) {
-                drop(identity)
-                drop(signIn)
-                signingKeys().forEach(keys::delete)
-            }
+            // A sign-in's identity and any other signing key it offered go too, also what one before a
+            // link with a code left. Another key may belong to a code that is being redeemed right now.
+            offeredKey()?.let(keys::delete)
+            drop(identity)
+            drop(signIn)
+            if (s.signedIn) signingKeys().forEach(keys::delete)
             // The note goes with the session. An empty list says "damaged" to the next link.
             if (s.marks && !encryptedNext.exists()) encrypted.createNewFile()
             check(file.delete()) { "could not delete the session" }

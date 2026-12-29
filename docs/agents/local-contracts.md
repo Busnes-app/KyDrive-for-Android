@@ -54,6 +54,8 @@
   that order. The revocation is recorded first (`revoked`: a hash of the token and the wipe flag),
   synced to the disk; while that fails it is held in memory and every `load` tries again.
   No new link replaces a session while such a revocation may be about it (`SessionStore.unfinished`).
+  A link made with a code replaces only the session it began with and takes an earlier sign-in's
+  vault identity away before it is stored (`SessionStore.linked`, as `signedIn` does for a sign-in).
   Until all of it is carried out, also while the session can't be read, `load` gives no session and
   goes on with it, and the app says that the clean-up isn't finished (`Ending`), never "unlinked".
   KyDrive's own `403` with the JSON `code` `org_not_active` (`Verdict.INACTIVE`) pauses access too and

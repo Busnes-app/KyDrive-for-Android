@@ -59,7 +59,7 @@ internal class SignInFlow(
             }
             refused(SignInProblem.UPDATE) { signIn.authorize(started.authorizeUrl) }
             // The key a lost answer may have left at the server is offered again.
-            val alias = store.offerable().firstOrNull { signing.load(it) != null } ?: signing.create().first
+            val alias = store.offerable()?.takeIf { signing.load(it) != null } ?: signing.create().first
             store.keepSignIn(KeptSignIn(alias, signIn.save(), pins.current()?.leaf))
             return started.authorizeUrl
         } finally {

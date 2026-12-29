@@ -708,14 +708,14 @@ class MainActivity : SecureActivity() {
     }
 
     private fun link(link: LinkUri) {
-        val existing = session
         linking = true
         render()
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 var made: DeviceSigningKey? = null
                 runCatching {
-                    store.load() // goes on with an unfinished wipe, which would take the new key with it
+                    // Goes on with an unfinished wipe, which would take the new key with it. A sign-in may still end meanwhile.
+                    val existing = store.load()
                     if (store.unfinished) throw UnfinishedWipe()
                     // The key exists before the code is spent, so the token is never usable unsigned.
                     val key = DeviceSigningKey.create().also { made = it }
@@ -733,9 +733,13 @@ class MainActivity : SecureActivity() {
                         DeviceSigningKey.delete(key.alias)
                         return@runCatching null
                     }
-                    store.save(next, linking = true)
+                    try {
+                        store.linked(existing?.token, next)
+                    } catch (e: Exception) {
+                        runCatching { api.unlink() }
+                        throw e
+                    }
                     AccessCheckJob.keep(applicationContext)
-                    existing?.keyAlias?.takeIf { it.isNotEmpty() && it != key.alias }?.let(DeviceSigningKey::delete)
                     next
                 }.onFailure { made?.let { DeviceSigningKey.delete(it.alias) } }
             }
@@ -747,7 +751,10 @@ class MainActivity : SecureActivity() {
                 snack(getString(R.string.link_done, next.user))
                 offerLock()
                 load()
-            }.onFailure { snack(linkFailure(it, link.host)) }
+            }.onFailure {
+                snack(linkFailure(it, link.host))
+                if (it is LinkChanged) refresh() // shows the link that is there now
+            }
             render()
         }
     }
@@ -768,6 +775,7 @@ class MainActivity : SecureActivity() {
         e is ApiError && e.inactive -> getString(R.string.error_org_inactive)
         e is ApiError && e.clockOff -> getString(R.string.error_clock, host)
         e is ApiError -> branded(R.string.link_refused, e.status)
+        e is LinkChanged -> getString(R.string.link_changed)
         e is UnfinishedWipe -> branded(R.string.link_wipe_unfinished)
         e.isPinMismatch() -> getString(R.string.error_pin, host)
         e is javax.net.ssl.SSLException -> getString(R.string.error_certificate, host)

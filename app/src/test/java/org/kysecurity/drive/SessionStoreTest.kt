@@ -144,6 +144,61 @@ class SessionStoreTest {
     }
 
     @Test
+    fun aCodeReplacesOnlyTheLinkItBeganWith() {
+        val byCode = session.copy(token = "kyd_2", keyAlias = "signing-2")
+        val signedIn = session.copy(token = "kyd_ro.1", keyAlias = "${DeviceSigningKey.PREFIX}a", org = "o1", deviceId = "d1")
+        keys.create(signedIn.keyAlias)
+        store.signedIn("kyd_1", signedIn)
+        store.saveIdentity(signedIn.token, "identity".toByteArray())
+        keys.create("signing-2")
+        for (expected in listOf(null, "kyd_1")) {
+            assertThrows(LinkChanged::class.java) { store.linked(expected, byCode) }
+            assertEquals(signedIn, store.load())
+            assertEquals("identity", store.identity(signedIn)?.decodeToString())
+        }
+        keys.delete("signing-2") // a wipe or a sign-in took it
+        assertThrows(LinkChanged::class.java) { store.linked(signedIn.token, byCode) }
+        assertEquals(signedIn, store.load())
+    }
+
+    @Test
+    fun aLinkWithACodeKeepsNothingOfAnEarlierSignIn() {
+        val (a, b) = listOf("a", "b").map { DeviceSigningKey.PREFIX + it }
+        val signedIn = session.copy(token = "kyd_ro.1", keyAlias = a, org = "o1", deviceId = "d1")
+        val byCode = session.copy(token = "kyd_2", keyAlias = "signing-2")
+        fun nothingLeft() {
+            assertTrue(keys.held.keys.none { it in listOf(a, b, "identity", "signin") })
+            assertTrue(sealed.parentFile!!.list()!!.none { it.startsWith("identity") || it.startsWith("signin") })
+        }
+        fun signIn() {
+            keys.create(a)
+            store.signedIn(store.load()?.token, signedIn)
+            store.saveIdentity(signedIn.token, "identity".toByteArray())
+            keys.create(b)
+            store.keepSignIn(KeptSignIn(b))
+            keys.create("signing-2")
+        }
+        signIn()
+        keys.failDelete += "identity"
+        assertThrows(IOException::class.java) { store.linked(signedIn.token, byCode) }
+        assertEquals("the last link stays while its identity does", signedIn, store.load())
+        store.linked(signedIn.token, byCode)
+        assertEquals(byCode, store.load())
+        nothingLeft()
+
+        // Whatever came to be there all the same ends with the link; a key just made for a new code stays.
+        for (wipe in listOf(false, true)) {
+            signIn()
+            store.save(byCode, linking = true)
+            keys.delete(a)
+            keys.create("${DeviceSigningKey.PREFIX}new")
+            assertEquals(Ending.DONE, store.revoke("kyd_2", wipe))
+            nothingLeft()
+            assertEquals(!wipe, "${DeviceSigningKey.PREFIX}new" in keys.held)
+        }
+    }
+
+    @Test
     fun aRevocationTheStorageCannotRecordIsNotForgotten() {
         val dir = sealed.parentFile!!
         val inTheWay = File(dir, "revoked.tmp/child")

@@ -219,11 +219,17 @@ class SignInFlowTest {
         flow().start()
         assertThrows(ApiError::class.java) { flow().finish(LINK) }
         val offered = signingKeys().single { it != first.keyAlias }
-        File(tmp.root, "no_backup/signin").writeText("damaged")
+        // Only the Keystore's part is lost, and an older key that would not go stands before it.
+        keys.held.remove("signin")
+        val held = keys.held.remove(offered)
+        val left = signing.create().first
+        keys.held[offered] = held
         assertNull(store.keptSignIn())
+        assertEquals(offered, store.offerable())
         server.on(NativeAnswers.EXCHANGE, "renew_wrong_key", "renew")
         val next = signIn()
         assertEquals(offered, next.keyAlias)
+        assertFalse(left == offered)
         assertEquals(setOf(offered), signingKeys())
     }
 

@@ -132,6 +132,7 @@
     <string name="link_done">Linked as %1$s.</string>
     <string name="link_not_a_code">That is not a %1$s link code.</string>
     <string name="link_expired">That code was already used or has expired. Show a new one and scan it again.</string>
+    <string name="link_changed">Something else changed this phone\'s link in the meantime, so this code didn\'t link it. Use a new code if you still need one.</string>
     <string name="link_other_account">This phone holds another account\'s files. Unlink it in Settings before linking a different account or server.</string>
     <string name="link_refused">%1$s refused to link this phone (error %2$d).</string>
     <string name="error_local">This phone could not read or store the file. Check its free space and try again.</string>
