@@ -8,6 +8,8 @@ src=$1 ndk=$2 out=$3
 [ -x "$ndk/ndk-build" ] || { echo "build-gocore: no NDK at $ndk (install it, or set ANDROID_NDK_HOME)" >&2; exit 1; }
 [ -f "$src/go.mod" ] || { echo "build-gocore: $src is empty (git submodule update --init)" >&2; exit 1; }
 export GOTOOLCHAIN=local GOFLAGS=-mod=readonly
+# gomobile calls javac: use the JDK that Gradle uses, also where only JAVA_HOME names it.
+[ -z "${JAVA_HOME:-}" ] || export PATH="$JAVA_HOME/bin:$PATH"
 work=$(dirname "$out")
 mkdir -p "$work/bin"
 bin=$(cd "$work/bin" && pwd)
