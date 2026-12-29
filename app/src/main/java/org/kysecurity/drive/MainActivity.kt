@@ -693,8 +693,8 @@ class MainActivity : SecureActivity() {
         val linked = (s != null && paused == null) || demoActive
         val krotri = BuildConfig.HOSTED_SERVER.isNotEmpty()
         val busy = linking || ReviewExchangeState.inFlight.value
-        // A stopped organization stops a new link too, so only trying again is offered.
-        val canLink = !linked && !busy && paused != Verdict.INACTIVE
+        // A stopped organization stops a new link too, and a new link does not set the clock: only trying again is offered.
+        val canLink = !linked && !busy && paused != Verdict.INACTIVE && paused != Verdict.CLOCK
         val p = stack.lastOrNull()
         val notice = (blocked ?: if (p?.workspace?.encrypted == true) Encrypted(server = false) else null)?.takeIf { linked }
         fun View.shown(on: Boolean) { visibility = if (on) View.VISIBLE else View.GONE }
@@ -733,6 +733,7 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.open_settings).shown(notice is DamagedMarks)
         findViewById<TextView>(R.id.link_title).text = when {
             paused == Verdict.OUTAGE -> getString(R.string.link_paused_title)
+            paused == Verdict.CLOCK -> getString(R.string.link_clock_title)
             paused == Verdict.INACTIVE -> getString(R.string.link_org_inactive_title)
             paused != null -> getString(R.string.link_signed_out_title)
             krotri -> branded(R.string.signin_title)
@@ -740,6 +741,7 @@ class MainActivity : SecureActivity() {
         }
         findViewById<TextView>(R.id.link_body).text = when {
             paused == Verdict.OUTAGE && s != null -> getString(R.string.link_paused_body, s.host)
+            paused == Verdict.CLOCK && s != null -> getString(R.string.link_clock_body, s.host)
             paused == Verdict.INACTIVE -> getString(R.string.link_org_inactive_body)
             paused != null && s != null -> getString(R.string.link_signed_out_body, s.host)
             krotri -> getString(R.string.signin_body, BuildConfig.ACCOUNT_NAME)

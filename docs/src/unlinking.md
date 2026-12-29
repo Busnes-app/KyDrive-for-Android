@@ -7,6 +7,7 @@ the app's local session and are not removed by any of them.
 |---|---|---|
 | Ordinary invalid/expired token | Shows signed out, deletes nothing and tries again each time the app opens; retains the account binding | Server files and the server's device record |
 | Server cannot be reached or has a fault | Deletes nothing; after 24 hours, or a restart of the phone meanwhile, access pauses until it answers | Everything |
+| The clocks of the phone and the server are more than 5 minutes apart | Deletes nothing; access pauses until they agree again | Everything |
 | Your organization isn't active right now | Deletes nothing; access pauses until it is active again | Everything |
 | Server revokes this device and asks for an erase | Asks the server a second time, then erases all local keys and data | Server files; server manages the revoked record |
 | Server revokes this device without an erase | Asks the server a second time, then deletes only the session and its keys; the app lock stays | Server files; server manages the revoked record |

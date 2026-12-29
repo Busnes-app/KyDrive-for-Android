@@ -83,6 +83,47 @@ class DriveTest {
         assertTrue(waits.isEmpty())
     }
 
+    /** Answers each part of "hello" with [answers] in turn, then 204, and the session's state with [received] bytes. */
+    private fun parts(received: Long, vararg answers: Int): List<String> {
+        val left = answers.toMutableList()
+        val sent = mutableListOf<String>()
+        server.createContext("/api/drive/") { ex ->
+            val body = String(ex.requestBody.readBytes())
+            val step = "${ex.requestMethod} ${ex.requestURI.path.substringAfterLast('/')}"
+            val (status, answer) = when (step) {
+                "POST upload-sessions" -> 201 to """{"id":"s1"}"""
+                "PUT s1" -> {
+                    sent += "${ex.requestHeaders.getFirst("Content-Range")} $body"
+                    (left.removeFirstOrNull() ?: 204) to """{"error":"The upload took too long; send it again"}"""
+                }
+                "GET s1" -> 200 to """{"received":$received}"""
+                "GET workspaces" -> 200 to "[]"
+                else -> 201 to """{"id":"f1","workspace":"w","name":"a.txt","revision":1,"size":5}"""
+            }
+            val bytes = if (status == 204) ByteArray(0) else answer.toByteArray()
+            ex.sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        val api = Api("http://127.0.0.1:${server.address.port}", "kyd_t")
+        val e = runCatching { Drive(api).upload("w", "", "a.txt", 5, null, "hello".byteInputStream()) }.exceptionOrNull()
+        return sent + listOfNotNull((e as? ApiError)?.status?.toString())
+    }
+
+    @Test
+    fun aPartThatTookTooLongIsSentAgainFromWhereTheServerIs() {
+        assertEquals(listOf("bytes 0-4/5 hello", "bytes 2-4/5 llo"), parts(2, 408))
+    }
+
+    @Test
+    fun aPartIsNotSentAgainForever() {
+        assertEquals(List(5) { "bytes 0-4/5 hello" } + "408", parts(0, 408, 408, 408, 408, 408, 408))
+    }
+
+    @Test
+    fun aRefusedPartIsNotSentAgain() {
+        assertEquals(listOf("bytes 0-4/5 hello", "413"), parts(0, 413))
+    }
+
     /** A proxy in front can answer so after the file was saved: nothing is sent again or cancelled. */
     @Test
     fun aProxysBusyPageIsNotTheServersAnswer() {

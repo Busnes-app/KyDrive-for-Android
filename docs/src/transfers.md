@@ -46,6 +46,8 @@ stored on the server.
 
 - **Not enough space:** the workspace quota is full. Ask its manager about quota and
   retained content. Android cannot increase a quota or empty server trash permanently.
+- **The file is larger than the server accepts:** a smaller file may work. A server may also say
+  only that there is not enough space or the file is too large.
 - **Permission denied:** refresh and check your workspace access with its owner.
 - **Changed on the server/name taken:** refresh; do not assume a retry may overwrite
   someone else's version.

@@ -224,7 +224,7 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
 
     /**
      * Uploads a new file through a resumable session in [CHUNK] pieces. [source] yields the
-     * content once, front to back; a failed chunk is resent from the server's offset, which is
+     * content once, front to back; a failed chunk (one that took too long included) is resent from the server's offset, which is
      * never behind the chunk in hand. From the second request on it asks for encrypted workspaces
      * before each piece, so at most one piece follows such a change,
      * and the session is cancelled.
@@ -250,7 +250,7 @@ class Drive(private val api: Api, private val marks: Marks, private val pause: (
                         sent = len
                     } catch (e: IOException) {
                         if (e is LocalError) throw e
-                        if (e is ApiError && e.status != 409 && e.status < 500) throw e
+                        if (e is ApiError && e.status != 408 && e.status != 409 && e.status < 500) throw e
                         if (++fails == 5) throw e
                         val received = api.call("GET", path).getLong("received")
                         if (received < base || received > base + len) throw e

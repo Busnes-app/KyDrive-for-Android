@@ -82,6 +82,7 @@ class AccessCheckJob : JobService() {
 /** After an update nothing else may start the app, and a version without the check had none waiting. */
 class UpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // Not exported, and only Android can send this action: the check below is all the verification needed.
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) AccessCheckJob.keep(context.applicationContext)
     }
 }

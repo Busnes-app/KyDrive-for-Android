@@ -75,6 +75,16 @@ class ApiTest {
         assertEquals("/api/drive/device", e.path)
     }
 
+    /** The answers of KyDrive's driveError, on a server for several organizations and on any other. */
+    @Test
+    fun aRefusedUploadNamesItsLimit() {
+        route("/a", 413, """{"error":"Upload or workspace quota exceeded","reason":"file_size_limit"}""")
+        route("/b", 413, """{"error":"Upload or workspace quota exceeded"}""")
+        route("/c", 413, """{"reason":["file_size_limit"]}""")
+        fun limit(path: String) = assertThrows(ApiError::class.java) { Api(origin, "kyd_t").call("GET", path) }.limit
+        assertEquals(listOf("file_size_limit", "", ""), listOf("/a", "/b", "/c").map(::limit))
+    }
+
     @Test
     fun aPlain401IsNotRevoked() {
         route("/api/drive/device", 401, """{"error":"Authentication required"}""")
