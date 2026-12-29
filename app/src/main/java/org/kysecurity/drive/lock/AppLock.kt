@@ -35,7 +35,7 @@ sealed interface Attempt {
      */
     object Stale : Attempt
 
-    /** Too many wrong PINs: everything is already erased. */
+    /** Too many wrong PINs: everything is erased, or the erase is tried again on every load. */
     object Wiped : Attempt
 
     /** The verifier cannot be evaluated (Keystore trouble). Not a wrong PIN, so not counted. */
@@ -165,15 +165,16 @@ class AppLock(
         }
         val attempts = state.failedAttempts + 1
         state.failedAttempts = attempts
-        if (LockoutPolicy.shouldWipe(attempts, state.wipeAfter)) {
-            wipe()
-            lockNow()
-            return Attempt.Wiped
-        }
         val delay = LockoutPolicy.delayFor(attempts)
         if (delay > 0) {
             state.lockoutUntil = clock() + delay
             state.lockoutDuration = delay
+        }
+        // After the delay is set: an erase forgets it, and one that can't start must not make guessing free.
+        if (LockoutPolicy.shouldWipe(attempts, state.wipeAfter)) {
+            wipe()
+            lockNow()
+            return Attempt.Wiped
         }
         return Attempt.Rejected(delay)
     }

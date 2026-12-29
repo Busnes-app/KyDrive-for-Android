@@ -16,6 +16,7 @@ import org.kysecurity.drive.lock.Lock
 import java.io.File
 import java.io.IOException
 import java.nio.channels.FileChannel
+import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.security.InvalidKeyException
 import java.security.KeyStore
@@ -337,7 +338,7 @@ class SessionStore internal constructor(
         dir.listFiles().orEmpty().filter { runCatching { foreign(it) }.getOrDefault(false) }.forEach { it.deleteRecursively() }
         val done = runCatching {
             check(copies().isEmpty() && list(dir).none(::foreign) && foreignKeys().isEmpty())
-            (caches.filter { it.exists() } + dir).forEach { it.syncDirectory() }
+            (present() + dir).forEach { it.syncDirectory() }
             check(marker.delete())
             dir.syncDirectory() // a marker that came back would erase the next link
         }.isSuccess
@@ -363,7 +364,10 @@ class SessionStore internal constructor(
     /** What is in [folder]. An error is never taken for an empty folder. */
     private fun list(folder: File): List<File> = folder.listFiles()?.toList() ?: throw IOException("could not list this app's files")
 
-    private fun copies() = caches.filter { it.exists() }.flatMap(::list)
+    /** The cache folders, but for those that surely don't exist. */
+    private fun present() = caches.filterNot { Files.notExists(it.toPath()) }
+
+    private fun copies() = present().flatMap(::list)
 
     private fun foreign(file: File) = file != marker && !FloorsStore.keepsFile(file)
 
