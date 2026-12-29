@@ -31,7 +31,7 @@ class NativeSignInTest {
         val started = api.startSignIn("pk", "ch")
         assertTrue(started.authorizeUrl.startsWith("https://127.0.0.1:52468/authorize?"))
         assertTrue(started.state.isNotEmpty())
-        assertEquals(mapOf("keyring_pk" to "pk", "code_challenge" to "ch", "code_challenge_method" to "S256"), server.asked.single().json.toMap())
+        assertEquals(mapOf("keyring_pk" to "pk", "code_challenge" to "ch", "code_challenge_method" to "S256"), server.asked.single().json.let { j -> j.keys().asSequence().associateWith(j::get) })
         assertFalse("authorization" in server.asked.single().headers)
     }
 
@@ -43,7 +43,7 @@ class NativeSignInTest {
         assertEquals(server.body("exchange").getString("device_id"), made.deviceId)
         assertEquals("upmgr", made.userId)
         val asked = server.asked.single()
-        assertEquals(setOf("code", "state", "code_verifier", "keyring_pk", "public_key", "name", "platform"), asked.json.keySet())
+        assertEquals(setOf("code", "state", "code_verifier", "keyring_pk", "public_key", "name", "platform"), asked.json.keys().asSequence().toSet())
         assertEquals(Base64.getEncoder().encodeToString(next.spki), asked.json.getString("public_key"))
         assertTrue(asked.headers.keys.none { "signature" in it })
     }
