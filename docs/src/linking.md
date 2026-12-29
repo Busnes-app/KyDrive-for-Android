@@ -20,7 +20,7 @@ latest, and the app then shows **Sign in again**. The phone counts the 24 hours 
 connection. After a restart of the phone the app has to reach the server once before it goes on. Nothing is deleted by that. Signing in again takes
 the place of the old link, so the phone doesn't count twice.
 
-This version can sign in, but it can't open encrypted files yet. Use the browser for those.
+**Files** then shows your [encrypted files](files.md#encrypted-files-on-krotri-drive) to open and save.
 
 If the server doesn't offer this sign-in yet, the button opens the server in your browser instead. Link the phone with a code then.
 

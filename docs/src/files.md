@@ -15,12 +15,35 @@ Use **More options → Refresh** to reload the current listing. An empty persona
 says **This folder is empty**. An empty Shared list means there are no visible shared
 destinations for this account; ask the workspace owner about membership.
 
-## Encrypted workspaces
+## Encrypted files on Krotri Drive
 
-This app cannot open encrypted files yet. An encrypted workspace has a lock in the **Shared**
+After a [sign-in with your Krotri Account](linking.md#sign-in-with-an-account), **Files** shows your own
+encrypted files. You can open them and save a copy. Adding, renaming, moving and deleting stay in the
+browser, and so do files others share with you and files without a connection. If you never used Krotri Drive before, open it
+in the browser once: that sets up your encrypted files.
+
+Each time, the app first checks that the server shows the real and newest state of your files.
+
+- **Nothing earlier to compare with** is normal the first time you open your files on a phone. Tap **Open the
+  files** to go on. From then on, this phone notices older or changed files.
+- **This workspace was restored** means that the server went back to a backup and somebody accepted that newer
+  changes are lost. The app says who. Your choice counts on this phone only.
+- If the files are older than before, or differ from what your devices saw, the app shows none of them and says
+  why. Tell your administrator. Nothing is deleted.
+- **This isn't the encrypted folder this phone knows** means that the server now names another one. Ask your
+  administrator before you use it.
+
+To open a file, the app downloads all of it, checks it and only then hands it to another app. You see the
+size and the progress, and can cancel. The download stays encrypted on the phone. The last four files stay
+open for a second look; locking the app, signing out or a pause closes them. While a file is open, the app keeps asking the
+server whether you may still read it, so it can stay readable for up to 10 minutes after your access ended.
+
+## Encrypted workspaces on your own server
+
+A phone linked with a code can't open encrypted files. An encrypted workspace has a lock in the **Shared**
 list. When you open it, the app says **This workspace is encrypted. Open it in the browser**,
 and **Open in the browser** opens your server's web page. Some servers store only encrypted
-files, Krotri Drive's own service among them. There the app says so instead of showing files.
+files. There the app says so instead of showing files.
 
 The app asks the server before it opens a folder, adds or changes something, and sends no file
 names and no files to a workspace that is encrypted by then. Only an empty workspace can

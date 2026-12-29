@@ -123,6 +123,16 @@
   memory. Every piece passes `OpenVaultFile.allowed`: the same link, a sign-in in time, and the
   server's word on this workspace, asked after 5 minutes and at most 10 minutes old (`VaultAccess`). A refusal
   ends the file for good; no answer only until the next good one. A file that keeps its name isn't used (`unnamed`).
+- `Vaults.personal` opens the account's own workspace: the server names it, and `personalScreen` compares it with the one
+  this phone knows (`FloorsStore.knownVault`, stays with the safety record). Another one, or none, opens nothing until the
+  person agrees, and it is noted only once its files show. A damaged note is an error, never a first use.
+- `vaultScreen` maps every result of a check to files or to a text, a code it doesn't know to a refusal. A first
+  open and a restored copy ask before anything shows. A refusal is checked again on every load and never replaced by a failed request.
+- A signed-in phone reads only its own workspace: no plain route, no change, no list of what others share.
+- An encrypted file given to another app is closed when it is the oldest of more than four that nobody reads
+  (`RecentFiles`), and by everything that calls `OpenProvider.forget`. The newest one never goes to make room: its app may not have opened it yet.
+- Cancelling a download is no failure: it never goes through `failure`, which would start an outage.
+- `screenshot_vault` (builds with `ALLOW_SCREENSHOTS` only) draws made-up results of `SampleVault.kt`; it can open nothing.
 - Requests for encrypted workspaces have a limit for the whole answer (`Deadline`), not only for a silence.
 - `FloorsStore.phoneId` is this phone's lasting place in the account's record of its devices. It stays with the
   safety record, so signing in again does not use up another place.

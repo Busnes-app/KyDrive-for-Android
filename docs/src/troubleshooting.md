@@ -34,8 +34,15 @@ checks. Older servers may require an upgrade to support phone linking and device
 |---|---|
 | Shared is empty | Ask the workspace owner to verify your group membership or direct share |
 | You don't have permission | Refresh; ask the owner about current access |
-| This workspace is encrypted | This app cannot open it yet. Tap **Open in the browser** |
-| This server stores only encrypted files | This app cannot open them yet. Use the server in the browser. If that is no longer true of your own server, unlink the phone in Settings and link it again |
+| This workspace is encrypted | A phone linked with a code cannot open it. Tap **Open in the browser** |
+| This server stores only encrypted files | A phone linked with a code cannot open them. Use the server in the browser. On Krotri Drive, unlink the phone and sign in with your account. If that is no longer true of your own server, unlink the phone in Settings and link it again |
+| Nothing earlier to compare with | Normal the first time on this phone. Tap **Open the files** |
+| These files are older than before, or this workspace can't be checked | Don't add files, also not in the browser. Nothing was deleted. Tell your administrator |
+| This isn't the encrypted folder this phone knows | The server names another folder than before. Ask your administrator before you use it |
+| No files to show yet | Open Krotri Drive in the browser once and finish its setup |
+| Re-check this phone | Only if your administrator restored or reset your device record. This phone keeps what it saw of each workspace |
+| Shared says that files open in the browser | This version shows only your own encrypted files |
+| The saved file may be incomplete | The save stopped midway, for example because the phone is full. Delete the copy, free some space and save again |
 | A workspace is encrypted, but this phone could not note that | The phone may be full. The app must note which workspaces are encrypted before it goes on, so readable ones wait too. Free some space and try again |
 | The list of encrypted workspaces on this phone is damaged | The app stops rather than guess what is encrypted. Tap **Open Settings**, unlink the phone and link it again. Files on the server and files you saved outside the app stay. Start an unfinished upload again |
 | That is no longer there | Refresh; the item may have moved, been trashed or become inaccessible |
