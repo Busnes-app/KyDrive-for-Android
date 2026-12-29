@@ -32,6 +32,7 @@
   - A new link replaces the old one before anything else is asked with it, and only while the old session is still the stored one, so an unlink
     or a wipe in between wins. What can't be stored is unlinked again. The key a lost answer may have left at the server is offered again.
   - These tokens (`kyd_ro.`) only read. The vault identity is sealed with its own key, needs an unlocked phone, and belongs to one token.
+    It opens only for the stored session, and a renewal deletes it before it stores the next one, or stops.
   - `sign_in_again` (`Verdict.SIGN_IN`) pauses and asks for a sign-in; it deletes nothing, and the hourly check goes on.
 - The `kyd_` device token is encrypted under a non-exportable Android Keystore AES-GCM key,
   stored in `noBackupFilesDir`. It is never logged, put in a URL or shown.
@@ -45,11 +46,13 @@
 - No server answer deletes keys, files or the link except a confirmed revocation (owner,
   2026-12-22). `Api.judge` (`core/Verdict.kt`) decides: `device_revoked` with a boolean `wipe`
   counts only when a second route (`GET /api/drive/device`, or `GET /api/drive/workspaces` when
-  the device route answered first) says the same. That route overrules the revocation only with its
+  the device route answered first) says the same. A read-only link (`kyd_ro.`) needs it from both
+  `GET /api/drive/device` and `GET /api/vault/account`, wherever it was met first. That route overrules the revocation only with its
   own well-formed answer; any other `200` pauses. An answer about an earlier link of this phone
   touches nothing and says so (`Verdict.STALE`). `wipe: true` erases everything
   (`SessionStore.wipe`); `wipe: false` deletes only the signing key, the session and its key, in
-  that order. The revocation is recorded first (`revoked`: a hash of the token and the wipe flag).
+  that order. The revocation is recorded first (`revoked`: a hash of the token and the wipe flag),
+  synced to the disk; while that fails it is held in memory and every `load` tries again.
   Until all of it is carried out, also while the session can't be read, `load` gives no session and
   goes on with it, and the app says that the clean-up isn't finished (`Ending`), never "unlinked".
   KyDrive's own `403` with the JSON `code` `org_not_active` (`Verdict.INACTIVE`) pauses access too and

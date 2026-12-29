@@ -49,6 +49,7 @@ class SessionStoreTest {
         SessionStore.cached = null
         SessionStore.unkept.clear()
         SessionStore.begun = false
+        SessionStore.unrecorded = null
     }
 
     private fun assertNothingDeleted() {
@@ -72,10 +73,11 @@ class SessionStoreTest {
         val used = "${DeviceSigningKey.PREFIX}a"
         val offered = "${DeviceSigningKey.PREFIX}b"
         for (wipe in listOf(false, true)) {
-            listOf(used, offered).forEach(keys::create)
+            keys.create(used)
             val s = session.copy(token = "kyd_ro.1", keyAlias = used, org = "o1", deviceId = "d1")
             store.signedIn(store.load()?.token, s)
             store.saveIdentity(s.token, "identity".toByteArray())
+            keys.create(offered) // as the next sign-in does when it starts
             store.keepSignIn(KeptSignIn(offered, "saved".toByteArray(), "leaf"))
             SessionStore.cached = null
             assertEquals(s, store.load())
@@ -103,7 +105,94 @@ class SessionStoreTest {
         assertNothingDeleted()
         store.signedIn("kyd_1", next)
         assertEquals(next, store.load())
-        assertFalse("signing-1" in keys.held)
+    }
+
+    @Test
+    fun aReplacedSignInLeavesNothingThatOpens() {
+        val (a, b, c) = listOf("a", "b", "c").map { DeviceSigningKey.PREFIX + it }.onEach(keys::create)
+        val first = session.copy(token = "kyd_ro.1", keyAlias = a, org = "o1", deviceId = "d1")
+        val next = first.copy(token = "kyd_ro.2", keyAlias = b)
+        store.signedIn("kyd_1", first)
+        store.saveIdentity(first.token, "identity".toByteArray())
+        assertEquals("only the session's own key stays", setOf(a), keys.held.keys.filter { it.startsWith(DeviceSigningKey.PREFIX) }.toSet())
+        listOf(b, c).forEach(keys::create)
+
+        // While the old identity can't be deleted, the old link stays.
+        keys.failDelete += "identity"
+        assertThrows(IOException::class.java) { store.signedIn(first.token, next) }
+        assertEquals(first, store.load())
+
+        // A replaced session opens nothing, even with its identity still there.
+        store.save(next, linking = true)
+        assertTrue(File(sealed.parentFile, "identity").exists())
+        assertNull(store.identity(first))
+        assertNull(store.identity(next))
+        store.save(first, linking = true)
+        assertEquals("identity", store.identity(first)?.decodeToString())
+
+        // A signing key that won't go is tried again by the next step.
+        store.keepSignIn(KeptSignIn(b))
+        assertEquals("a key nobody offers stayed", false, c in keys.held)
+        assertTrue("the offered key went", b in keys.held)
+        keys.failDelete += listOf(a)
+        SessionStore.cached = null
+        store.signedIn(first.token, next)
+        assertNull(store.keptSignIn())
+        store.saveIdentity(next.token, "newer".toByteArray())
+        assertFalse(a in keys.held)
+        assertEquals("newer", store.identity(next)?.decodeToString())
+    }
+
+    @Test
+    fun aRevocationTheStorageCannotRecordIsNotForgotten() {
+        val dir = sealed.parentFile!!
+        val inTheWay = File(dir, "revoked.tmp/child")
+        for (wipe in listOf(false, true)) {
+            store.save(session, linking = true)
+            // About this link: carried out once the session can be read.
+            SessionStore.cached = null
+            inTheWay.mkdirs()
+            keys.busy = true
+            assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe))
+            assertFalse(File(dir, "revoked").exists())
+            assertNull(store.load())
+            keys.busy = false
+            assertNull("wipe: $wipe", store.load())
+            assertFalse(sealed.exists())
+            inTheWay.parentFile!!.deleteRecursively()
+
+            // Recorded as soon as the storage takes it, so that it outlives the app.
+            store.save(session, linking = true)
+            SessionStore.cached = null
+            inTheWay.mkdirs()
+            keys.busy = true
+            store.revoke("kyd_1", wipe)
+            inTheWay.parentFile!!.deleteRecursively()
+            assertNull(store.load())
+            restart()
+            keys.busy = false
+            assertNull("wipe: $wipe", store.load())
+            assertFalse(sealed.exists())
+
+            // About an earlier link: dropped.
+            store.save(session, linking = true)
+            SessionStore.cached = null
+            inTheWay.mkdirs()
+            keys.busy = true
+            store.revoke("kyd_0", wipe)
+            keys.busy = false
+            repeat(2) { assertEquals(session, store.load()) }
+            inTheWay.parentFile!!.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aRecordThatCannotBeReadGivesNoSession() {
+        val record = File(sealed.parentFile, "revoked").apply { mkdir() } // reading it fails
+        assertNull(store.load())
+        assertNothingDeleted()
+        record.delete()
+        assertEquals(session, store.load())
     }
 
     @Test
@@ -290,6 +379,7 @@ class SessionStoreTest {
     private fun restart() {
         SessionStore.cached = null
         SessionStore.begun = false
+        SessionStore.unrecorded = null
     }
 
     /** Whether [dir] now refuses new, renamed and deleted files. Not for root. */

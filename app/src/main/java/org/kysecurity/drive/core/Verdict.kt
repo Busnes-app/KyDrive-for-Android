@@ -38,15 +38,16 @@ enum class Verdict {
 
 /**
  * Judges [e], which a request of this Api threw. A revocation counts only when a second route
- * gives the same answer, wipe flag included; blocking then, so call it off the main thread.
+ * ([Api.probe]; for a read-only link both of its two) gives the same answer, wipe flag included;
+ * blocking then, so call it off the main thread.
  */
 fun Api.judge(e: Throwable): Verdict = when {
     e is TransferError || e is LocalError || e is AnswerTooLarge -> Verdict.OTHER
     e !is ApiError -> if (e is IOException) Verdict.OUTAGE else Verdict.OTHER
-    e.revoked -> when (val second = probe(e.path)) {
-        null -> Verdict.OTHER // the server accepts the phone after all
-        else -> when {
-            second !is ApiError || !second.revoked || second.wipe != e.wipe -> Verdict.PAUSED
+    e.revoked -> probe(e.path).let { others ->
+        when {
+            null in others -> Verdict.OTHER // the server accepts the phone after all
+            !others.all { it is ApiError && it.revoked && it.wipe == e.wipe } -> Verdict.PAUSED
             e.wipe == true -> Verdict.WIPE
             else -> Verdict.UNLINKED
         }

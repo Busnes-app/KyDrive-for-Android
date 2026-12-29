@@ -148,10 +148,16 @@ class SessionStore internal constructor(
     private fun read(): Session? {
         if (wiping && !wipe()) return null
         if (!file.exists()) return null
+        unrecorded?.let(::record)
         val s = cached ?: open() ?: return null
-        val revoked = pending() ?: return s
+        // A record that can't be read may be about this link.
+        val revoked = try {
+            unrecorded ?: pending() ?: return s
+        } catch (_: IOException) {
+            return null
+        }
         if (revoked.link != digest(s.token)) {
-            record.delete() // about an earlier link
+            settled() // about an earlier link
             return s
         }
         end(s, revoked.wipe)
@@ -192,20 +198,38 @@ class SessionStore internal constructor(
     /**
      * Stores [next], which a finished sign-in made, in place of the session holding [expected] (null:
      * there was none). It lands only while that is still so and [next]'s signing key still exists: a
-     * wipe or an unlink during the sign-in is never undone. The replaced link's identity and signing key go.
+     * wipe or an unlink during the sign-in is never undone. The replaced link's identity goes first, and
+     * while it can't be deleted nothing is stored; its signing key goes after, tried again by [sweep].
      */
     fun signedIn(expected: String?, next: Session): Unit = synchronized(LOCK) {
-        val old = read()
-        if (old?.token != expected || next.keyAlias !in keys.aliases()) throw IOException("the session has ended")
-        save(next, linking = true) // refuses during a wipe
-        runCatching { drop(identity) }
-        runCatching { drop(signIn) }
-        old?.keyAlias?.takeIf { it.isNotEmpty() && it != next.keyAlias }?.let { runCatching { keys.delete(it) } }
+        if (read()?.token != expected || next.keyAlias !in keys.aliases()) throw IOException("the session has ended")
+        if (wiping) throw UnfinishedWipe()
+        try {
+            drop(identity)
+        } catch (e: Exception) {
+            throw IOException("could not delete the last identity", e)
+        }
+        save(next, linking = true)
+        sweep(next, null)
     }
 
-    /** The vault identity of [s]'s sign-in; null when there is none, or none that can be read now. */
+    /**
+     * Deletes what earlier sign-ins of this phone left: every signing key but [s]'s own and the
+     * [offered] one, and without that the finished sign-in too. What fails is tried again by each
+     * later step of a sign-in, and by the end of the link.
+     */
+    private fun sweep(s: Session, offered: String?) {
+        if (!s.signedIn) return // a link made with a code may be getting its key right now
+        if (offered == null) runCatching { drop(signIn) }
+        runCatching { signingKeys() }.getOrDefault(emptyList()).filter { it != s.keyAlias && it != offered }.forEach { runCatching { keys.delete(it) } }
+    }
+
+    private fun signingKeys() = keys.aliases().filter { it.startsWith(DeviceSigningKey.PREFIX) }
+
+    /** The vault identity of [s]'s sign-in; null when there is none, none that can be read now, or [s] isn't the stored session any more. */
     fun identity(s: Session): ByteArray? = synchronized(LOCK) {
         runCatching {
+            check(read()?.token == s.token)
             val json = JSONObject(unseal(checkNotNull(keys.get(IDENTITY)), identity.readBytes()).toString(Charsets.UTF_8))
             check(json.getString("link") == digest(s.token))
             Base64.getDecoder().decode(json.getString("identity"))
@@ -214,8 +238,9 @@ class SessionStore internal constructor(
 
     /** Stores [data] as the identity of the session holding [token], only while that is the stored one. */
     fun saveIdentity(token: String, data: ByteArray): Unit = synchronized(LOCK) {
-        if (read()?.token != token) throw IOException("the session has ended")
+        val s = read()?.takeIf { it.token == token } ?: throw IOException("the session has ended")
         store(identity, JSONObject().put("link", digest(token)).put("identity", Base64.getEncoder().encodeToString(data)))
+        sweep(s, null)
     }
 
     /** The sign-in this phone waits for or last tried; null when there is none, or none that can be read now. */
@@ -228,10 +253,11 @@ class SessionStore internal constructor(
 
     /** Stores [kept], unless a wipe took its signing key meanwhile. */
     internal fun keepSignIn(kept: KeptSignIn): Unit = synchronized(LOCK) {
-        read()
+        val s = read()
         if (wiping) throw UnfinishedWipe()
         if (kept.key !in keys.aliases()) throw IOException("the sign-in has ended")
         store(signIn, JSONObject().put("key", kept.key).put("saved", kept.saved?.let(Base64.getEncoder()::encodeToString).orEmpty()).put("leaf", kept.leaf.orEmpty()))
+        s?.let { sweep(it, kept.key) }
     }
 
     /** Replaces [target] whole, under a new Keystore key of the same name. */
@@ -347,7 +373,7 @@ class SessionStore internal constructor(
      * only the session, its key, its signing key and its vault identity go; every other key and file stays.
      *
      * It is recorded first. While anything it calls for is left, [Ending.UNFINISHED], [load] gives
-     * no session and tries again.
+     * no session and tries again, also when the storage couldn't record it.
      */
     fun revoke(token: String, wipe: Boolean): Ending = synchronized(LOCK) {
         if (wiping) return if (wipe()) Ending.DONE else Ending.UNFINISHED
@@ -355,7 +381,7 @@ class SessionStore internal constructor(
         val s = cached ?: open()
         if (s != null && s.token != token) return Ending.OTHER_LINK
         // An unreadable session may be this link's: recorded now, judged once it can be read.
-        runCatching { record(token, wipe) }
+        record(Revoked(digest(token), wipe))
         if (s == null) {
             closeFiles()
             return Ending.UNFINISHED
@@ -374,7 +400,7 @@ class SessionStore internal constructor(
             if (s.signedIn) {
                 drop(identity)
                 drop(signIn)
-                keys.aliases().filter { it.startsWith(DeviceSigningKey.PREFIX) }.forEach(keys::delete)
+                signingKeys().forEach(keys::delete)
             }
             // The note goes with the session. An empty list says "damaged" to the next link.
             if (s.marks && !encryptedNext.exists()) encrypted.createNewFile()
@@ -382,21 +408,38 @@ class SessionStore internal constructor(
             cached = null
             // A sealing key left without a file is harmless: the next link reuses or replaces it.
             runCatching { keys.delete(ALIAS) }
-            record.delete()
+            settled()
         }.isSuccess
     }
 
-    private class Revoked(val link: String, val wipe: Boolean)
+    internal class Revoked(val link: String, val wipe: Boolean)
 
-    private fun record(token: String, wipe: Boolean) {
-        val tmp = File(dir, "revoked.tmp")
-        tmp.writeText(JSONObject().put("link", digest(token)).put("wipe", wipe).toString())
-        check(tmp.renameTo(record)) { "could not record the revocation" }
+    /** Puts [r] on the disk for good. Until that works it is held in memory, and every [load] tries again. */
+    private fun record(r: Revoked) {
+        unrecorded = r
+        runCatching {
+            val tmp = File(dir, "revoked.tmp")
+            tmp.outputStream().use {
+                it.write(JSONObject().put("link", r.link).put("wipe", r.wipe).toString().toByteArray())
+                it.fd.sync()
+            }
+            check(tmp.renameTo(record)) { "could not record the revocation" }
+            dir.syncDirectory()
+        }.onSuccess { unrecorded = null }
     }
 
-    private fun pending(): Revoked? = if (!record.exists()) null else runCatching {
-        JSONObject(record.readText()).let { Revoked(it.getString("link"), it.getBoolean("wipe")) }
-    }.getOrNull()
+    /** The recorded revocation. Throws while the storage can't read it; one that is damaged says nothing. */
+    private fun pending(): Revoked? {
+        if (!record.exists()) return null
+        val text = record.readText()
+        return runCatching { JSONObject(text).let { Revoked(it.getString("link"), it.getBoolean("wipe")) } }.getOrNull()
+    }
+
+    /** Forgets a revocation that is carried out, or was about another link. */
+    private fun settled() {
+        unrecorded = null
+        record.delete()
+    }
 
     /** Names a link without its token, or a workspace without its ID. */
     private fun digest(token: String) = MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -430,6 +473,7 @@ class SessionStore internal constructor(
             (present() + dir).forEach { it.syncDirectory() }
             check(marker.delete())
             dir.syncDirectory() // a marker that came back would erase the next link
+            unrecorded = null
         }.isSuccess
         begun = !done
         done
@@ -474,6 +518,9 @@ class SessionStore internal constructor(
 
         /** A wipe was asked for and isn't finished, also when the storage couldn't note it. */
         @Volatile internal var begun = false
+
+        /** A confirmed revocation the storage couldn't record yet. */
+        @Volatile internal var unrecorded: Revoked? = null
 
         internal const val ALIAS = "session"
 

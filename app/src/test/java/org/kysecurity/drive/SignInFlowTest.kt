@@ -76,6 +76,7 @@ class SignInFlowTest {
         SessionStore.cached = null
         SessionStore.unkept.clear()
         SessionStore.begun = false
+        SessionStore.unrecorded = null
     }
 
     private fun problem(step: () -> Unit) = assertThrows(SignInFailed::class.java) { step() }.problem
@@ -168,6 +169,21 @@ class SignInFlowTest {
         flow().start()
         assertEquals(SignInProblem.NO_KEY, problem { flow().finish(LINK) })
         assertFalse(identity.exists())
+    }
+
+    @Test
+    fun aRenewalStoresNothingWhileTheLastIdentityCannotBeDeleted() {
+        val first = signIn()
+        server.on(NativeAnswers.EXCHANGE, "renew")
+        flow().start()
+        keys.failDelete += "identity"
+        assertThrows(IOException::class.java) { flow().finish(LINK) }
+        assertEquals("the new link is given back", NativeAnswers.UNLINK, server.routes().last())
+        assertEquals(first, store.load())
+        val next = signIn()
+        assertEquals(next, store.load())
+        assertNotNull(store.identity(next))
+        assertEquals(setOf(next.keyAlias), signingKeys())
     }
 
     @Test

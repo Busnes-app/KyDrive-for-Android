@@ -126,6 +126,20 @@ class NativeSignInTest {
         assertEquals(Verdict.WIPE, judged("revoked_device", "revoked_vault_account"))
         assertEquals(Verdict.PAUSED, judged("revoked_device", "vault_account_later"))
         assertEquals(Verdict.OTHER, judged("revoked_device", "vault_account"))
+        // Any other route only starts the question: both must still say so.
+        fun met(device: Pair<Int, String>, account: Pair<Int, String>): Verdict {
+            server.on(NativeAnswers.RECOVERY, "revoked_device")
+            server.answer(NativeAnswers.DEVICE, device)
+            server.answer(NativeAnswers.ACCOUNT, account)
+            return linked.judge(assertThrows(ApiError::class.java) { linked.vaultRecovery() })
+        }
+        val gone = server.recorded("revoked_device")
+        val kept = gone.first to gone.second.replace("true", "false")
+        assertEquals(Verdict.WIPE, met(gone, gone))
+        assertEquals(Verdict.PAUSED, met(gone, server.recorded("vault_account_later")))
+        assertEquals(Verdict.OTHER, met(gone, server.recorded("vault_account")))
+        assertEquals(Verdict.OTHER, met(server.recorded("device_later"), gone))
+        for ((device, account) in listOf(gone to kept, kept to gone, kept to kept)) assertEquals(Verdict.PAUSED, met(device, account))
         server.on(NativeAnswers.ACCOUNT, "revoked_vault_account")
         server.on(NativeAnswers.DEVICE, "device_later")
         assertEquals(Verdict.OTHER, linked.judge(assertThrows(ApiError::class.java) { linked.vaultAccount() }))

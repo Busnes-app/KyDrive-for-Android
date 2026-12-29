@@ -82,18 +82,19 @@ class Api(
     internal fun accepted(): Boolean = runCatching { account() }.isSuccess
 
     /**
-     * What a read of another route than [asked] throws, or null when the server accepts this device.
-     * A `200` counts only with the answer that route gives; anything else throws too.
+     * Asks the routes that must confirm a revocation met on [asked]: what each read throws, or null
+     * where the server accepts this device. A `200` counts only with the answer that route gives;
+     * anything else throws too.
      */
-    internal fun probe(asked: String): Throwable? =
-        runCatching {
-            when {
-                asked != DEVICE -> account()
-                // A read-only link hears of its end on this route however old its sign-in is.
-                readOnly(token) -> vaultAccount()
-                else -> Drive(this, MemoryMarks()).workspaces()
-            }
-        }.exceptionOrNull()
+    internal fun probe(asked: String): List<Throwable?> {
+        val reads: List<() -> Any> = when {
+            // Only these two tell a read-only link of its end however old its sign-in is, so both must say it.
+            readOnly(token) -> listOf(DEVICE to { account() }, VAULT_ACCOUNT to { vaultAccount() }).filter { it.first != asked }.map { it.second }
+            asked != DEVICE -> listOf { account() }
+            else -> listOf { Drive(this, MemoryMarks()).workspaces() }
+        }
+        return reads.map { runCatching(it).exceptionOrNull() }
+    }
 
     /** Revokes this device on the server. Already revoked counts as done. */
     fun unlink() {
