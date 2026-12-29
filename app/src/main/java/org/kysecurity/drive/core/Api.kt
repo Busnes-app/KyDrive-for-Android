@@ -233,6 +233,8 @@ class Api(
                 conn.outputStream.use { it.write(body, off, len) }
             }
             conn.responseCode
+            // One that was ended within its headers may still show the status it began with.
+            deadline?.check()
             return conn
         } catch (e: IOException) {
             conn.disconnect()
