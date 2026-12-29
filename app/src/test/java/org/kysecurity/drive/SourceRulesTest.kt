@@ -8,7 +8,7 @@ import java.io.File
 
 /** Rules from AGENTS.md that a reviewer would otherwise have to remember. Runs from app/. */
 class SourceRulesTest {
-    private val sources = File("src/main/java").walkTopDown().filter { it.extension == "kt" }.toList()
+    private val sources = listOf("main", "krotri").flatMap { File("src/$it/java").walkTopDown().filter { f -> f.extension == "kt" } }
     private val manifest = File("src/main/AndroidManifest.xml").readText()
 
     @Test

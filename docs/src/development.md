@@ -8,6 +8,9 @@ installed Gradle.
 ## Toolchain
 
 - JDK 25 for the Gradle daemon and the Android SDK with API 36.1.
+- For Krotri builds, which build a Go library from source: the submodule
+  (`git submodule update --init`), the Go version named in `gocore/kydrive-server/go.mod` and the
+  Android NDK named in `gocore/NDK_VERSION`. `kyFdroid` needs none of them.
 - `ANDROID_HOME` pointing to that SDK; platform-tools for `adb`.
 - An API 36 disposable emulator for device regressions, with hardware acceleration.
 - A built Krotri Drive server for integration tests; CI builds a pinned public commit.
@@ -31,6 +34,11 @@ On Krotri builds (`krotriPlay`, `krotriGithub`, `krotriFdroid`), the launcher sh
 The debug APK uses your local debug signing key. A production release signing
 and distribution process has not been published; `assembleRelease` currently builds
 unsigned APKs for all four variants to exercise R8 and resource shrinking.
+Release builds of Krotri Drive run on 64-bit ARM phones only; debug builds also run on x86-64 emulators.
+
+To move the Go library to another server version, check out that commit in
+`gocore/kydrive-server` and commit the submodule. `./gradlew checkGoCorePin` fails unless the
+library was built from exactly the committed version.
 
 ## Required checks
 
@@ -42,7 +50,7 @@ unsigned APKs for all four variants to exercise R8 and resource shrinking.
   checkExportedComponentsKrotriFdroidDebug checkExportedComponentsKyFdroidDebug \
   checkExportedComponentsKrotriPlayRelease checkExportedComponentsKrotriGithubRelease \
   checkExportedComponentsKrotriFdroidRelease checkExportedComponentsKyFdroidRelease \
-  assembleRelease
+  checkGoCorePin assembleRelease
 git diff --exit-code -- gradle/verification-metadata.xml
 scripts/check-no-binaries.sh
 mdbook build docs

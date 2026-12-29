@@ -163,6 +163,9 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
   `PlainWorkspace`; `EncryptedRulesTest` keeps `Session.drive` and `Drive.plain` the only ways in.
 - `PinnedTlsTest` runs `Api` against a local HTTPS server whose CA only the test trusts and
   proves a wrong leaf fails the handshake with nothing sent, and the rollover rules end to end.
+- `checkGoCorePin` fails unless the Go library was built from the committed `gocore/kydrive-server` commit, and
+  `ci-release-build` unless it is in Krotri APKs only, `arm64-v8a`, with 16 KB segments. `FloorsStoreTest` covers the
+  safety record; `GoCoreTest` runs the library over a real Keystore in `ci-lock-recreation`.
 - `checkExportedComponents<Variant>` fails unless the merged manifest exports exactly
   `allowedExportedComponents` in `app/build.gradle.kts`.
 - A new or bumped dependency means regenerating `gradle/verification-metadata.xml` with
@@ -188,6 +191,6 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
 - `docs/agents/AGENTS.md` - detailed agent contracts; read before changing topic guidance.
 
 - `docs/agents/local-contracts.md` - Android product and documentation contracts; read before changing those areas.
-- `app/src/androidTest/` — device-only regressions: lock lifecycle, the certificate floor and the hourly check.
+- `app/src/androidTest/` — device-only regressions: lock lifecycle, the certificate floor and the hourly check; also owns `app/src/androidTestKrotri/`.
 - `docs/` — the mdBook user manual (`src/`, `book.toml`) and the approved design and owner
   decisions (`DESIGN.md`).

@@ -1,0 +1,3 @@
+[submodule "gocore/kydrive-server"]
+	path = gocore/kydrive-server
+	url = https://github.com/Busnes-app/kydrive-server.git

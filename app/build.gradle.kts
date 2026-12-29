@@ -107,6 +107,9 @@ android {
     // F-Droid rejects the Google-encrypted dependency block in an APK; Play reads it from the bundle.
     dependenciesInfo { includeInApk = false }
 
+    // Stripped by its own build. Without this the bytes would depend on whether an NDK is installed.
+    packaging { jniLibs.keepDebugSymbols += "**/libgojni.so" }
+
     flavorDimensions += listOf("brand", "channel")
     productFlavors {
         create("krotri") {
@@ -156,6 +159,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // The Go library makes these builds run on 64-bit ARM phones only; emulators use debug builds.
+            ndk { abiFilters += "arm64-v8a" }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (!System.getenv("KY_RELEASE_STORE_FILE").isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
@@ -205,7 +210,64 @@ android {
     }
 }
 
+// The Go library that opens encrypted workspaces, built from source on every build that needs it:
+// never a prebuilt AAR. The submodule's gitlink is the one place its kydrive-server commit is
+// recorded. Only Krotri builds carry it, so kyFdroid needs neither the submodule, Go nor the NDK.
+val goCoreNdkVersion = rootProject.layout.projectDirectory.file("gocore/NDK_VERSION").asFile.readText().trim()
+val goCoreSource = rootProject.layout.projectDirectory.dir("gocore/kydrive-server")
+val goCoreAar = layout.buildDirectory.file("gocore/drivecore.aar")
+val goCoreNdk = providers.environmentVariable("ANDROID_NDK_HOME")
+    .orElse(androidComponents.sdkComponents.sdkDirectory.map { it.dir("ndk/$goCoreNdkVersion").asFile.absolutePath })
+val buildGoCore = tasks.register<Exec>("buildGoCore") {
+    group = "build"
+    description = "Builds the Go core AAR from the pinned kydrive-server source with gomobile."
+    val script = rootProject.layout.projectDirectory.file("scripts/build-gocore.sh")
+    inputs.file(script).withPropertyName("script")
+    inputs.files(fileTree(goCoreSource) { include("go.mod", "go.sum", "**/*.go"); exclude("web/**") })
+        .withPropertyName("goSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.property("ndk", goCoreNdk)
+    // The pinned commit is an input too, so a pin move that changes no Go source still rebuilds
+    // the AAR and its commit stamp.
+    inputs.property(
+        "commit",
+        providers.exec { commandLine("git", "-C", goCoreSource.asFile.absolutePath, "rev-parse", "HEAD") }
+            .standardOutput.asText.map { it.trim() },
+    )
+    outputs.file(goCoreAar)
+    outputs.file(goCoreAar.map { it.asFile.resolveSibling("drivecore.aar.commit") })
+    val out = goCoreAar.get().asFile.absolutePath
+    commandLine("bash", script.asFile.absolutePath, goCoreSource.asFile.absolutePath, goCoreNdk.get(), out)
+}
+
+// CI fails when the submodule checkout, its pinned gitlink and the commit the AAR was built from
+// disagree, or the checkout has local changes.
+tasks.register("checkGoCorePin") {
+    group = "verification"
+    description = "Fails unless the built Go core AAR matches the pinned kydrive-server commit."
+    dependsOn(buildGoCore)
+    val root = rootProject.layout.projectDirectory.asFile
+    val source = goCoreSource.asFile
+    val stamp = goCoreAar.map { it.asFile.resolveSibling("drivecore.aar.commit") }
+    doLast {
+        fun git(dir: java.io.File, vararg args: String): String {
+            val p = ProcessBuilder(listOf("git", "-C", dir.absolutePath) + args).redirectErrorStream(true).start()
+            val text = p.inputStream.bufferedReader().readText().trim()
+            check(p.waitFor() == 0) { "git ${args.joinToString(" ")}: $text" }
+            return text
+        }
+        val pinned = git(root, "ls-tree", "HEAD", "gocore/kydrive-server").split(Regex("\\s+")).getOrNull(2)
+        val checkedOut = git(source, "rev-parse", "HEAD")
+        val dirty = git(source, "status", "--porcelain")
+        val built = stamp.get().readText().trim()
+        check(pinned != null && pinned == checkedOut && checkedOut == built && dirty.isEmpty()) {
+            "Go core pin mismatch: pinned=$pinned checked out=$checkedOut built=$built" +
+                if (dirty.isEmpty()) "" else " (the kydrive-server checkout has local changes)"
+        }
+    }
+}
+
 dependencies {
+    "krotriImplementation"(files(goCoreAar).builtBy(buildGoCore))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.appcompat)

@@ -21,10 +21,8 @@ import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.UnrecoverableKeyException
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * A linked phone: the server, the device token, the account it belongs to, the alias of its
@@ -66,11 +64,11 @@ enum class Ending {
 /** A new link has to wait: the wipe before it isn't finished. */
 class UnfinishedWipe : IOException("the last wipe is not finished")
 
-/** The app's Keystore entries, as [SessionStore] needs them. */
+/** The app's Keystore entries, as [SessionStore] and [FloorsStore] need them. */
 internal interface Keys {
-    /** The session key, or null when there is none. Throws while the Keystore cannot answer. */
-    fun get(): SecretKey?
-    fun create(): SecretKey
+    /** The AES key called [alias], or null when there is none. Throws while the Keystore cannot answer. */
+    fun get(alias: String): SecretKey?
+    fun create(alias: String): SecretKey
     fun aliases(): List<String>
     fun delete(alias: String)
 }
@@ -142,12 +140,7 @@ class SessionStore internal constructor(
         // An unreadable session is kept: the Keystore may only be busy, and the next load tries
         // again. If it is really lost, linking again replaces it.
         runCatching {
-            val key = checkNotNull(keys.get())
-            val bytes = file.readBytes()
-            check(bytes[0] == VERSION)
-            val cipher = Cipher.getInstance(TRANSFORM)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 1, IV))
-            val json = JSONObject(cipher.doFinal(bytes, 1 + IV, bytes.size - 1 - IV).toString(Charsets.UTF_8))
+            val json = JSONObject(unseal(checkNotNull(keys.get(ALIAS)), file.readBytes()).toString(Charsets.UTF_8))
             val pin = json.optString("pin").takeIf { it.isNotEmpty() }?.let { TlsPin(it, json.optString("identity_key").ifEmpty { null }, json.optLong("pin_issued_at")) }
             Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin, json.optBoolean("marks"))
         }.onSuccess { cached = it }.getOrNull()
@@ -159,21 +152,19 @@ class SessionStore internal constructor(
         if (wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
         val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias).put("marks", s.marks)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
-        val cipher = try {
-            sealing(keys.get() ?: keys.create())
+        val data = json.toString().toByteArray()
+        val sealed = try {
+            seal(keys.get(ALIAS) ?: keys.create(ALIAS), data)
         } catch (e: InvalidKeyException) {
-            if (linking) sealing(keys.create()) else throw e
+            if (linking) seal(keys.create(ALIAS), data) else throw e
         } catch (e: UnrecoverableKeyException) {
-            if (linking) sealing(keys.create()) else throw e
+            if (linking) seal(keys.create(ALIAS), data) else throw e
         }
-        val sealed = byteArrayOf(VERSION) + cipher.iv + cipher.doFinal(json.toString().toByteArray())
         val tmp = File(dir, "session.tmp")
         tmp.writeBytes(sealed)
         check(tmp.renameTo(file)) { "could not store the session" }
         cached = s
     }
-
-    private fun sealing(key: SecretKey): Cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key) }
 
     /**
      * The pin of the session holding [token]. A replace lands only while that session is still
@@ -325,7 +316,9 @@ class SessionStore internal constructor(
      * else under them unreadable at once, then the files. A marker written before anything else
      * makes an interrupted wipe resume on the next [load]. Idempotent; safe when unlinked.
      *
-     * True once nothing is left. Otherwise the marker stays: [load] gives no session and goes on
+     * Only the safety records stay, files and keys ([FloorsStore.keeps]).
+     *
+     * True once nothing else is left. Otherwise the marker stays: [load] gives no session and goes on
      * with the wipe, and [save] refuses a new link until it is finished.
      */
     fun wipe(): Boolean = synchronized(LOCK) {
@@ -334,10 +327,11 @@ class SessionStore internal constructor(
         runCatching { marker.createNewFile() } // tried again below if anything is left
         closeFiles()
         runCatching(forgetApp)
-        runCatching { keys.aliases() }.getOrDefault(emptyList()).forEach { runCatching { keys.delete(it) } }
-        val held = { caches.flatMap { it.listFiles().orEmpty().toList() } + dir.listFiles().orEmpty().filter { it != marker } }
+        val aliases = { keys.aliases().filterNot(FloorsStore::keeps) }
+        runCatching(aliases).getOrDefault(emptyList()).forEach { runCatching { keys.delete(it) } }
+        val held = { caches.flatMap { it.listFiles().orEmpty().toList() } + dir.listFiles().orEmpty().filter { it != marker && !FloorsStore.keeps(it.name) } }
         held().forEach { it.deleteRecursively() }
-        val done = held().isEmpty() && runCatching { keys.aliases().isEmpty() }.getOrDefault(false)
+        val done = held().isEmpty() && runCatching { aliases().isEmpty() }.getOrDefault(false)
         if (done) marker.delete() else runCatching { marker.createNewFile() }
         done && !marker.exists()
     }
@@ -353,29 +347,27 @@ class SessionStore internal constructor(
         internal val unkept = mutableSetOf<String>()
 
         internal const val ALIAS = "session"
-        private const val TRANSFORM = "AES/GCM/NoPadding"
-        private const val VERSION: Byte = 1
-        private const val IV = 12
     }
 }
 
-private object AndroidKeys : Keys {
+internal object AndroidKeys : Keys {
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    override fun get() = keyStore().getKey(SessionStore.ALIAS, null) as SecretKey?
+    override fun get(alias: String) = keyStore().getKey(alias, null) as SecretKey?
 
     override fun aliases(): List<String> = keyStore().aliases().toList()
 
     override fun delete(alias: String) = keyStore().deleteEntry(alias)
 
-    override fun create(): SecretKey = try {
-        generate(strongBox = true)
+    /** The session is small and gets a StrongBox key; a safety record is too large for that slow chip. */
+    override fun create(alias: String): SecretKey = try {
+        generate(alias, strongBox = alias == SessionStore.ALIAS)
     } catch (_: StrongBoxUnavailableException) {
-        generate(strongBox = false)
+        generate(alias, strongBox = false)
     }
 
-    private fun generate(strongBox: Boolean): SecretKey {
-        val spec = KeyGenParameterSpec.Builder(SessionStore.ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+    private fun generate(alias: String, strongBox: Boolean): SecretKey {
+        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)

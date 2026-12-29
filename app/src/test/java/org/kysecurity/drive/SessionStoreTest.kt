@@ -19,42 +19,13 @@ import java.io.File
 import java.io.IOException
 import java.security.KeyStoreException
 import java.security.UnrecoverableKeyException
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 
 /** What each way of ending a link deletes, on real files and stand-in Keystore entries. */
 class SessionStoreTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private class FakeKeys : Keys {
-        val held = mutableMapOf<String, SecretKey?>("signing-1" to null, "signing-2" to null, "pin-pepper" to null, "biometric" to null)
-        var busy = false
-        var unusable = false
-
-        /** The Keystore doesn't even say which keys it has. */
-        var silent = false
-
-        /** Aliases whose next delete throws once, as a transient Keystore fault would. */
-        val failDelete = mutableSetOf<String>()
-
-        override fun get(): SecretKey? = when {
-            busy -> throw KeyStoreException("busy")
-            unusable -> throw UnrecoverableKeyException("unusable")
-            else -> held["session"]
-        }
-        override fun create(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also {
-            held["session"] = it
-            unusable = false
-        }
-        override fun aliases() = if (silent) throw KeyStoreException("silent") else held.keys.toList()
-        override fun delete(alias: String) {
-            if (failDelete.remove(alias)) throw KeyStoreException("cannot delete $alias")
-            held.remove(alias)
-        }
-    }
-
-    private val keys = FakeKeys()
+    private val keys = FakeKeys("signing-1", "signing-2", "pin-pepper", "biometric")
     private val session = Session("https://drive.example", "kyd_1", "u1", "ana", "Pixel", "signing-1")
     private lateinit var store: SessionStore
     private lateinit var kept: List<File>
@@ -213,6 +184,25 @@ class SessionStoreTest {
         assertEquals(emptySet<String>(), keys.held.keys)
         assertFalse(sealed.exists() || kept.any { it.exists() })
         assertEquals(1 to 1, closed to forgotten)
+    }
+
+    @Test
+    fun everyEraseLeavesTheSafetyRecordsAndCountsAsFinished() {
+        val dir = sealed.parentFile!!
+        val floors = FloorsStore(dir, keys, "org", "ana").apply { save("seen".toByteArray()) }
+        val name = keys.floors().single()
+        File(dir, "$name.tmp").writeText("interrupted")
+        for (erase in listOf({ store.wipe() }, { store.revoke("kyd_1", wipe = true) == Ending.DONE })) {
+            assertTrue("the record kept the erase from finishing", erase())
+            assertNull(store.load())
+            assertFalse(store.wiping || store.removable)
+            assertEquals(setOf(name), keys.held.keys)
+            assertTrue(dir.list()!!.all(FloorsStore::keeps))
+            assertEquals("seen", floors.load().decodeToString())
+            store.save(session, linking = true)
+        }
+        store.revoke("kyd_1", wipe = false)
+        assertEquals("seen", floors.load().decodeToString())
     }
 
     @Test
