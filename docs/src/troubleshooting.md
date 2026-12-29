@@ -7,6 +7,7 @@
 | That is not a Krotri Drive link code | Scan the server's phone-link QR code, not a browser sign-in, desktop link or file-share QR code |
 | Code was already used or expired | Generate a fresh code and scan within two minutes |
 | Signed out, or access is paused | Nothing was deleted. Tap **Try again**, or open the app again once the server is reachable. If **Signed out** stays, link again with a new code for the same account |
+| Check this phone's clock | The clocks of the phone and the server are more than 5 minutes apart. Nothing was deleted. Turn on automatic date and time in Android's settings, then tap **Try again**. If the phone's time is right, ask the operator to check the server's |
 | Your organization isn't active right now | Nothing was deleted, and your files open again when it is active. Tap **Try again** then. An upload that was under way has to be started again |
 | Phone holds another account's files | Unlink in Settings before switching account or server |
 | Could not reach the server | Check Wi-Fi/mobile data, LAN/VPN requirements, DNS and the exact HTTPS hostname |
@@ -33,6 +34,10 @@ checks. Older servers may require an upgrade to support phone linking and device
 | That is no longer there | Refresh; the item may have moved, been trashed or become inaccessible |
 | Changed on the server/name taken | Refresh and use a different name where appropriate |
 | Not enough space | Ask the workspace manager about quota, trash and retained versions |
+| The file is larger than the server accepts | Upload a smaller file, or ask the operator about the limit |
+| Too many uploads are under way | Wait until one has finished, then try again |
+| The server has no storage left for this upload | Ask whoever manages the server |
+| This list is too long for the app | Open that folder in the browser |
 | No app opens this kind of file | Install a compatible viewer, or save a copy using the file's Actions menu |
 | Can't upload: name/size unknown | Choose a normal file whose document provider exposes a valid name and size |
 | File changed or arrived damaged | Refresh the listing and retry; remove any partial destination if its provider refused cleanup |

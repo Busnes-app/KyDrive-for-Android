@@ -14,14 +14,21 @@ import javax.net.ssl.HttpsURLConnection
 /**
  * A non-2xx answer from [path]. [code] is the server's `error` text, never shown verbatim to the
  * user, and [reason] its `code`. [wipe] is null unless the answer carried it as a boolean.
+ * [limit] is the `reason` a refused upload (413) may name.
  */
-class ApiError(val status: Int, val code: String, val wipe: Boolean?, val path: String, val reason: String) : IOException("KyDrive answered $status") {
+class ApiError(val status: Int, val code: String, val wipe: Boolean?, val path: String, val reason: String, val limit: String = "") : IOException("KyDrive answered $status") {
     /** The server says this device was revoked. One such answer deletes nothing: see [judge]. */
     val revoked: Boolean get() = status == 401 && code == "device_revoked" && wipe != null
+
+    /** The request's date is too far from the server's clock. It says nothing about the link. */
+    val clockOff: Boolean get() = status == 401 && code == "device_clock"
 
     /** KyDrive's own answer that the person's organization is stopped for now. It ends nothing. */
     val inactive: Boolean get() = status == 403 && reason == "org_not_active"
 }
+
+/** The server answered with more than this app reads at once. It is no outage. */
+class AnswerTooLarge : IOException("KyDrive's answer is too large")
 
 /** The token answer from `POST /api/devices/token`. */
 class Linked(val token: String, val userId: String, val user: String)
@@ -197,7 +204,7 @@ class Api(
     internal fun <T> HttpURLConnection.answer(read: (String) -> T): T = try {
         val status = responseCode
         if (status !in 200..299) throw error(this)
-        read(inputStream.use { it.readBounded(MAX_JSON) })
+        read(inputStream.use { it.readBounded(MAX_JSON, ::AnswerTooLarge) })
     } finally {
         disconnect()
     }
@@ -213,7 +220,7 @@ class Api(
 
         internal fun error(conn: HttpURLConnection): ApiError {
             val json = conn.errorStream?.use { runCatching { parse(it.readBounded(4096)) }.getOrNull() }
-            return ApiError(conn.responseCode, json?.optString("error").orEmpty(), json?.opt("wipe") as? Boolean, conn.url.path, json?.opt("code") as? String ?: "")
+            return ApiError(conn.responseCode, json?.optString("error").orEmpty(), json?.opt("wipe") as? Boolean, conn.url.path, json?.opt("code") as? String ?: "", json?.opt("reason") as? String ?: "")
         }
 
         internal fun parse(text: String): JSONObject = try {
@@ -225,14 +232,14 @@ class Api(
         private fun JSONObject.str(key: String): String =
             optString(key).ifEmpty { throw IOException("KyDrive's answer lacks $key") }
 
-        private fun InputStream.readBounded(max: Int): String {
+        private fun InputStream.readBounded(max: Int, tooLarge: () -> IOException = { IOException("KyDrive's answer is too large") }): String {
             val out = java.io.ByteArrayOutputStream()
             val buf = ByteArray(8192)
             while (true) {
                 val n = read(buf)
                 if (n < 0) break
                 out.write(buf, 0, n)
-                if (out.size() > max) throw IOException("KyDrive's answer is too large")
+                if (out.size() > max) throw tooLarge()
             }
             return out.toString("UTF-8")
         }

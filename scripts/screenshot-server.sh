@@ -3,7 +3,8 @@
 # HTTPS at 10.0.2.2:<free port> (socat in front of the server, with a CA made for this run).
 #   screenshot-server.sh start DIR   starts it, seeds files, writes DIR/ca.pem; prints nothing
 #   screenshot-server.sh link DIR    prints a fresh one-time kydrive://link
-#   screenshot-server.sh pause DIR   answers every request as for a stopped organization
+#   screenshot-server.sh pause DIR [clock]  answers every request as for a stopped organization,
+#                                    or as for a phone whose clock is wrong
 #   screenshot-server.sh encrypt DIR [server]  answers as with an encrypted workspace "Board",
 #                                    or as a server that stores only encrypted files
 #   screenshot-server.sh resume DIR  ends that
@@ -107,8 +108,13 @@ link)
   ;;
 pause)
   # The server stops an organization only on KyIdentity's word, which this one doesn't have.
-  body='{"error":"KyDrive is not active for your organization","code":"org_not_active"}'
-  printf 'HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "${#body}" "$body" > "$dir/stopped.http"
+  # Nor does it refuse this phone's clock, which is the host's.
+  if [ "${3:-}" = clock ]; then
+    status='401 Unauthorized' body='{"error":"device_clock"}'
+  else
+    status='403 Forbidden' body='{"error":"KyDrive is not active for your organization","code":"org_not_active"}'
+  fi
+  printf 'HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "$status" "${#body}" "$body" > "$dir/stopped.http"
   printf '#!/bin/sh\nsed "/^\r*$/q" > /dev/null\ncat "%s/stopped.http"\n' "$dir" > "$dir/stopped.sh"
   chmod +x "$dir/stopped.sh"
   unfront

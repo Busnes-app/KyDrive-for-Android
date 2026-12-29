@@ -17,6 +17,9 @@ enum class Verdict {
     /** The server did not accept the phone. Access pauses and is tried again. */
     PAUSED,
 
+    /** This phone's clock and the server's are too far apart. Access pauses; the link and everything else stay. */
+    CLOCK,
+
     /** The person's organization is stopped for now. Access pauses; the link and everything else stay. */
     INACTIVE,
 
@@ -35,7 +38,7 @@ enum class Verdict {
  * gives the same answer, wipe flag included; blocking then, so call it off the main thread.
  */
 fun Api.judge(e: Throwable): Verdict = when {
-    e is TransferError || e is LocalError -> Verdict.OTHER
+    e is TransferError || e is LocalError || e is AnswerTooLarge -> Verdict.OTHER
     e !is ApiError -> if (e is IOException) Verdict.OUTAGE else Verdict.OTHER
     e.revoked -> when (val second = probe(e.path)) {
         null -> Verdict.OTHER // the server accepts the phone after all
@@ -45,6 +48,7 @@ fun Api.judge(e: Throwable): Verdict = when {
             else -> Verdict.UNLINKED
         }
     }
+    e.clockOff -> Verdict.CLOCK
     e.status == 401 -> Verdict.PAUSED
     e.inactive -> Verdict.INACTIVE
     e.status >= 500 || e.status in 300..399 || e.status == 408 || e.status == 429 -> Verdict.OUTAGE
@@ -57,7 +61,7 @@ fun Api.judge(e: Throwable): Verdict = when {
  * revocation left something behind.
  */
 fun Verdict.settled(earlierLink: Boolean, unfinished: Boolean): Verdict = when (this) {
-    Verdict.PAUSED, Verdict.INACTIVE, Verdict.UNLINKED, Verdict.WIPE -> if (earlierLink) Verdict.STALE else if (unfinished) Verdict.PAUSED else this
+    Verdict.PAUSED, Verdict.CLOCK, Verdict.INACTIVE, Verdict.UNLINKED, Verdict.WIPE -> if (earlierLink) Verdict.STALE else if (unfinished) Verdict.PAUSED else this
     else -> this
 }
 
@@ -111,7 +115,7 @@ class OutageClock(private val since: () -> PhoneTime?, private val store: (Phone
  * also ends every file handed to another app, through [closeFiles].
  */
 fun Verdict.pauses(clock: OutageClock, closeFiles: () -> Unit): Boolean =
-    (this == Verdict.PAUSED || this == Verdict.INACTIVE || (this == Verdict.OUTAGE && clock.failed())).also { if (it) closeFiles() }
+    (this == Verdict.PAUSED || this == Verdict.CLOCK || this == Verdict.INACTIVE || (this == Verdict.OUTAGE && clock.failed())).also { if (it) closeFiles() }
 
 /**
  * Saves a [download] to the document the user chose. The download is finished and checked in a

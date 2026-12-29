@@ -78,7 +78,7 @@ class VerdictTest {
 
     @Test
     fun anAnswerAboutAnEarlierLinkIsNeverReportedAsAboutThisOne() {
-        val aboutThePhone = setOf(Verdict.PAUSED, Verdict.INACTIVE, Verdict.UNLINKED, Verdict.WIPE)
+        val aboutThePhone = setOf(Verdict.PAUSED, Verdict.CLOCK, Verdict.INACTIVE, Verdict.UNLINKED, Verdict.WIPE)
         val clock = OutageClock({ null }, { error("an earlier link started an outage") }, { PhoneTime(1_000L, 7) })
         for (v in Verdict.entries) {
             for (unfinished in listOf(false, true)) {
@@ -96,6 +96,7 @@ class VerdictTest {
             503 to """{"error":"x","code":"unavailable"}""",
             401 to """{"error":"Invalid device credential"}""",
             401 to """{"error":"device_wipe_pending"}""",
+            401 to CLOCK,
             403 to """{"error":"Document access denied"}""",
             403 to STOPPED,
             302 to "",
@@ -126,6 +127,8 @@ class VerdictTest {
             (401 to """{"error":"device_revoked"}""") to Verdict.PAUSED,
             (401 to """{"error":"device_revoked","wipe":"true"}""") to Verdict.PAUSED,
             (401 to "<html>") to Verdict.PAUSED,
+            (401 to CLOCK) to Verdict.CLOCK,
+            (403 to CLOCK) to Verdict.OTHER,
             (403 to REVOKED_WIPE) to Verdict.OTHER,
             (403 to STOPPED) to Verdict.INACTIVE,
             (403 to """{"error":"org_not_active"}""") to Verdict.OTHER,
@@ -157,6 +160,22 @@ class VerdictTest {
         assertTrue(Verdict.INACTIVE.pauses(clock) { closed++ })
         assertEquals(1, closed)
         assertEquals(Verdict.INACTIVE, Verdict.INACTIVE.rechecked(clock) { error("asked again") })
+    }
+
+    @Test
+    fun aWrongClockPausesAtOnceAndClosesOpenFiles() {
+        val clock = OutageClock({ null }, { error("a wrong clock started an outage") }, { PhoneTime(1_000L, 7) })
+        var closed = 0
+        assertTrue(Verdict.CLOCK.pauses(clock) { closed++ })
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun anAnswerThisAppCannotReadAtOnceIsNoOutage() {
+        route(SHARED, 200, "[" + " ".repeat(8 shl 20) + "]")
+        val e = assertThrows(AnswerTooLarge::class.java) { Drive(api).sharedWithMe() }
+        assertEquals(Verdict.OTHER, api.judge(e))
+        assertEquals(listOf(SHARED), seen)
     }
 
     @Test
@@ -379,6 +398,7 @@ class VerdictTest {
         const val SHARED = "/api/drive/shared-with-me"
         const val REVOKED_WIPE = """{"error":"device_revoked","wipe":true}"""
         const val REVOKED_KEEP = """{"error":"device_revoked","wipe":false}"""
+        private const val CLOCK = """{"error":"device_clock"}"""
         private const val STOPPED = """{"error":"KyDrive is not active for your organization","code":"org_not_active"}"""
     }
 

@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.kysecurity.drive.core.AnswerTooLarge
 import org.kysecurity.drive.core.ApiError
 import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.Encrypted
@@ -80,6 +81,16 @@ class Failure(val verdict: Verdict, val pauses: Boolean, val text: String) {
     val changesAccess: Boolean get() = pauses || verdict == Verdict.UNLINKED || verdict == Verdict.WIPE
 }
 
+/** What to tell the user about an upload refused for its size, from the [limit] the server named, if any. */
+@StringRes
+internal fun refusedUpload(limit: String): Int = when (limit) {
+    "workspace_quota" -> R.string.error_quota
+    "file_size_limit" -> R.string.error_file_size
+    "upload_session_limit" -> R.string.error_upload_sessions
+    "storage_grant_missing", "storage_grant_expired", "storage_grant_exhausted" -> R.string.error_storage
+    else -> R.string.error_quota_or_size
+}
+
 /** Whether [session] is still this phone's link: an answer about an older one changes nothing. */
 private fun current(context: Context, session: Session) = SessionStore(context).load()?.token == session.token
 
@@ -116,12 +127,13 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         shown == Verdict.WIPE -> context.branded(R.string.revoked)
         shown == Verdict.UNLINKED -> context.getString(R.string.unlinked_by_server, session.host)
         shown == Verdict.PAUSED -> context.getString(R.string.error_signed_out, session.host)
+        shown == Verdict.CLOCK -> context.getString(R.string.error_clock, session.host)
         shown == Verdict.INACTIVE -> context.getString(R.string.error_org_inactive)
         e is Encrypted -> context.encryptedText(e)
         e is ApiError && e.status == 403 -> context.getString(R.string.error_denied)
         e is ApiError && e.status == 404 -> context.getString(R.string.error_gone)
         e is ApiError && e.status == 409 -> context.getString(R.string.error_conflict)
-        e is ApiError && e.status == 413 -> context.getString(R.string.error_quota)
+        e is ApiError && e.status == 413 -> context.getString(refusedUpload(e.limit))
         e is ApiError -> context.branded(R.string.error_server, e.status)
         e.isPinMismatch() -> context.getString(R.string.error_pin, session.host)
         e is SSLException -> context.getString(R.string.error_certificate, session.host)
@@ -129,6 +141,7 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         e is DamagedMarks -> context.getString(R.string.error_marks_damaged)
         e is UnkeptMark -> context.getString(R.string.error_mark_not_kept)
         e is LocalError -> context.getString(R.string.error_local)
+        e is AnswerTooLarge -> context.getString(R.string.error_answer_too_large)
         e is TransferError -> context.getString(R.string.error_transfer)
         else -> context.getString(R.string.error_unreachable, session.host)
     }

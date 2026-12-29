@@ -9,6 +9,9 @@
   stays as it is. The phone remembers what it has seen as encrypted until it is erased or unlinked in Settings.
   Readable workspaces work as before; the app asks the server two short questions more before it
   opens a folder or changes something.
+- When the phone's clock is wrong, the app says so instead of "Signed out". A refused upload says
+  whether the workspace is full or the file is too large, when the server names the reason. A part of
+  an upload that took too long is sent again. A list too long for the app no longer looks like a lost connection.
 - An upload no longer fails when the server is busy for a moment while saving it. The app waits as
   long as the server asks and tries that last step again, up to five times, without sending the file
   again.

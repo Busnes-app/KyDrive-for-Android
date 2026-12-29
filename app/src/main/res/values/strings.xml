@@ -41,11 +41,17 @@
     <string name="no_app">No app on this phone opens this kind of file.</string>
     <string name="error_earlier_link">That answer was about an earlier link of this phone. Nothing changed here.</string>
     <string name="error_signed_out">%1$s did not accept this phone, so access is paused. Nothing on it was deleted.</string>
+    <string name="error_clock">The clocks of this phone and %1$s are more than 5 minutes apart, so access is paused. Check this phone\'s date and time.</string>
     <string name="error_org_inactive">Your organization isn\'t active right now. Nothing was deleted. Your files open again when it is active.</string>
     <string name="error_denied">You don\'t have permission to do that here.</string>
     <string name="error_gone">That is no longer there. Refresh and try again.</string>
     <string name="error_conflict">That changed on the server, or the name is taken. Refresh and try again.</string>
     <string name="error_quota">There is not enough space in this workspace.</string>
+    <string name="error_quota_or_size">There is not enough space in this workspace, or the file is larger than the server accepts.</string>
+    <string name="error_file_size">The file is larger than the server accepts.</string>
+    <string name="error_upload_sessions">Too many uploads are under way. Try again when one has finished.</string>
+    <string name="error_storage">The server has no storage left for this upload. Ask whoever manages it.</string>
+    <string name="error_answer_too_large">This list is too long for the app. Open it in the browser.</string>
     <string name="error_server">%1$s could not do that (error %2$d).</string>
     <string name="error_transfer">The file changed or arrived damaged, so nothing was kept. Try again.</string>
 
@@ -68,6 +74,8 @@
     <string name="link_signed_out_body">%1$s did not accept this phone. Nothing on it was deleted, and the app tries again each time you open it. If this stays, show a new code on a computer and scan it to link again.</string>
     <string name="link_paused_title">Access is paused</string>
     <string name="link_paused_body">Connect to the internet. %1$s has to confirm this phone after a restart, and at least once every 24 hours. Nothing on this phone was deleted, and the app tries again each time you open it.</string>
+    <string name="link_clock_title">Check this phone\'s clock</string>
+    <string name="link_clock_body">The clocks of this phone and %1$s are more than 5 minutes apart. Turn on automatic date and time in Android\'s settings, then try again. Nothing was deleted.</string>
     <string name="link_org_inactive_title">Your organization isn\'t active right now</string>
     <string name="link_org_inactive_body">Nothing was deleted. Your files open again when it is active.</string>
     <string name="link_retry">Try again</string>
