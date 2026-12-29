@@ -4,26 +4,33 @@ import androidx.annotation.StringRes
 import org.kysecurity.drive.core.PhoneTime
 import org.kysecurity.drive.core.VaultError
 import org.kysecurity.drive.core.VaultItem
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /** A file that is not read, because of what the newest check of its workspace found. [text] tells the person. */
 internal class NotShown(@param:StringRes val text: Int) : VaultError("the workspace is not shown")
 
+/** A check has run for longer than a read waits for one. It says nothing about the file: a later read may go on. */
+internal class StillChecking : VaultError("the workspace is still being checked")
+
 /**
  * What the newest check of the account's own workspace found. A file is opened or saved only from a check that
  * is still good, however old the screen is that names it. Once a check asks or refuses, nothing from an
  * earlier one is read any more. Trouble says nothing: files being read go on, new ones need a new check.
- * While a check runs, reads wait for what it finds. [ended] is called, outside any lock, when one asked or refused.
+ * While a check runs, reads wait for what it finds, until [waitMs] after it began. [ended] is called when one
+ * asked or refused. Its caller holds this lock, so that it closes nothing from a newer check: it must not wait.
  */
-internal class LastCheck(private val ended: () -> Unit = {}) {
+internal class LastCheck(private val waitMs: Long = WAIT_MS, private val ended: () -> Unit = {}) {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
 
     /** Checks are numbered as they start. [settled] is the newest one that said something. */
     private var started = 0
     private var settled = 0
-    private val running = mutableSetOf<Int>()
+
+    /** The checks that run, with [System.nanoTime] of their start. */
+    private val running = mutableMapOf<Int, Long>()
     private var stopped = 0
     private var shown: Pair<CheckedVault, PhoneTime>? = null
 
@@ -34,11 +41,11 @@ internal class LastCheck(private val ended: () -> Unit = {}) {
     fun check(at: PhoneTime, check: () -> VaultScreen): VaultScreen {
         val mine = lock.withLock {
             shown = null
-            (++started).also(running::add)
+            (++started).also { running[it] = System.nanoTime() }
         }
         try {
             val screen = check()
-            if (lock.withLock { found(mine, screen, at) }) ended()
+            lock.withLock { if (found(mine, screen, at)) ended() }
             return screen
         } finally {
             lock.withLock {
@@ -83,10 +90,22 @@ internal class LastCheck(private val ended: () -> Unit = {}) {
         /** Whether a check asked or refused since, or the link ended. Never waits for a check. */
         val over: Boolean get() = lock.withLock { stopped != before }
 
-        /** Waits for the checks that run, unless it is over anyway; throws once it is. Never called inside a check. */
+        /**
+         * Waits for the checks that run, unless it is over anyway; throws once it is. The time is counted from the
+         * start of the oldest of them, so neither more reads nor more checks make it longer. Never called inside a check.
+         */
         override fun invoke(): Unit = lock.withLock {
-            while (!over && running.any { it > settled }) changed.awaitUninterruptibly()
-            if (over) throw NotShown(R.string.vault_not_shown)
+            while (!over) {
+                val left = running.filterKeys { it > settled }.values.minOfOrNull { it - System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs) } ?: return
+                if (left <= 0) throw StillChecking()
+                try {
+                    changed.awaitNanos(left)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw StillChecking()
+                }
+            }
+            throw NotShown(R.string.vault_not_shown)
         }
     }
 
@@ -102,9 +121,13 @@ internal class LastCheck(private val ended: () -> Unit = {}) {
         val opened = open(from, entry, stands)
         return try {
             opened.also { stands() }
-        } catch (e: NotShown) {
+        } catch (e: VaultError) {
             opened.close()
             throw e
         }
+    }
+
+    companion object {
+        const val WAIT_MS = 2 * 60 * 1000L
     }
 }

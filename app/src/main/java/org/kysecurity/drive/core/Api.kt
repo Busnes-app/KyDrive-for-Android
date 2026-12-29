@@ -242,7 +242,7 @@ class Api(
     /** Reads a 2xx body as text, asking [check] after every read, or throws [ApiError]; always disconnects. */
     internal fun <T> HttpURLConnection.answer(check: () -> Unit = {}, read: (String) -> T): T = try {
         val status = responseCode
-        if (status !in 200..299) throw error(this)
+        if (status !in 200..299) throw error(this, check)
         read(inputStream.use { it.bytes(MAX_JSON, ::AnswerTooLarge, check).toString(Charsets.UTF_8) })
     } finally {
         disconnect()
@@ -263,8 +263,10 @@ class Api(
 
         fun enc(s: String): String = URLEncoder.encode(s, "UTF-8") // the Charset overload needs API 33
 
-        internal fun error(conn: HttpURLConnection): ApiError {
+        /** The refusal [conn] brought. [check] throws when its body took too long: without its code it could mean anything. */
+        internal fun error(conn: HttpURLConnection, check: () -> Unit = {}): ApiError {
             val json = conn.errorStream?.use { runCatching { parse(it.readBounded(4096)) }.getOrNull() }
+            check()
             return error(conn.responseCode, conn.url.path, json)
         }
 

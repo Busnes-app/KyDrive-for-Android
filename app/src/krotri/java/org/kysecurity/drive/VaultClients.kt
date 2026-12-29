@@ -13,6 +13,7 @@ import org.kysecurity.drive.core.VaultItem
 import org.kysecurity.drive.core.VaultKind
 import org.kysecurity.drive.core.VaultOutcome
 import org.kysecurity.drive.core.VaultVersion
+import org.kysecurity.drive.core.checkFailed
 import org.kysecurity.drive.gocore.vaultmobile.Account
 import org.kysecurity.drive.gocore.vaultmobile.Answer
 import org.kysecurity.drive.gocore.vaultmobile.Client
@@ -55,8 +56,8 @@ private class GoVaultClient(private val account: Account, private val go: Client
 
     /**
      * gomobile hands over only a message, so the cause is taken from where it arose: this phone's storage, the
-     * connection, or the server's last answer. One call at a time, the report too: they share the place
-     * that cause is kept in. [close] waits for none of them.
+     * connection, the server's last answer, or the library's own time limit ([checkFailed]).
+     * One call at a time, the report too: they share the place that cause is kept in. [close] waits for none of them.
      */
     private fun <T> asking(ask: () -> T): T = synchronized(host) {
         floors.failed = null
@@ -66,7 +67,7 @@ private class GoVaultClient(private val account: Account, private val go: Client
         } catch (e: VaultError) {
             throw e
         } catch (e: Exception) {
-            throw floors.failed?.let { LocalError(it) } ?: host.failed ?: VaultError("the check could not be made", e)
+            throw floors.failed?.let { LocalError(it) } ?: checkFailed(e, host.failed)
         }
     }
 }

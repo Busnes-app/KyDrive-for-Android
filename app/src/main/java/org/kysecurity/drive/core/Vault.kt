@@ -157,14 +157,24 @@ internal fun Api.personalVault(ms: Long = Api.SOON_MS): String? {
 }
 
 /** Asks whether this phone may still read [vault]. Returns only for the server's yes. */
-internal fun Api.vaultAccess(vault: String, ms: Long = Api.SOON_MS): Unit = Deadline(ms).use {
-    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/notices", vaultHeaders, deadline = it)
+internal fun Api.vaultAccess(vault: String, ms: Long = Api.SOON_MS): Unit = Deadline(ms).use { deadline ->
+    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/notices", vaultHeaders, deadline = deadline)
     try {
-        if (conn.responseCode != 200) throw Api.error(conn)
+        if (conn.responseCode != 200) throw Api.error(conn, deadline::check)
     } finally {
         conn.disconnect()
     }
 }
+
+/** The Go library's words for a check that ran into its own time limit. */
+internal const val CHECK_TIME = "The check took too long"
+
+/**
+ * What [e], thrown by the Go library, means after [last], why the last request brought no success. That limit
+ * is an outage whatever the last answer was: the servers were too slow.
+ */
+internal fun checkFailed(e: Exception, last: IOException?): IOException =
+    if (e.message?.contains(CHECK_TIME) == true) IOException("the servers answered too slowly", e) else last ?: VaultError("the check could not be made", e)
 
 /** At least the bytes a version of [plain] readable bytes has when encrypted: age's header, a nonce, and a tag per 64 KiB. */
 internal fun sealedSize(plain: Long): Long = 1627 + 16 + plain + 16 * (plain / 65_536 + 2)
@@ -198,7 +208,7 @@ internal fun Api.vaultDownload(
     require(number > 0 && plain >= 0)
     val conn = open("GET", "/api/vaults/${Api.enc(vault)}/files/${Api.enc(file)}/versions/$number", vaultHeaders, deadline = deadline)
     try {
-        if (conn.responseCode != 200) throw Api.error(conn)
+        if (conn.responseCode != 200) throw Api.error(conn, deadline::check)
         val manifest = conn.getHeaderField("Kydrive-Vault-Revision") ?: throw TransferError("the file came without its manifest")
         val decoded = try {
             Base64.getUrlDecoder().decode(manifest)

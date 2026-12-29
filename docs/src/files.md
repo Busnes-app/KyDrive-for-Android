@@ -36,7 +36,8 @@ Each time, the app first checks that the server shows the real and newest state 
 To open a file, the app downloads all of it, checks it and only then hands it to another app. You see the
 size and the progress, and can cancel. The download stays encrypted on the phone. The last four files stay
 open for a second look; locking the app, signing out or a pause closes them. So does a later check that refuses
-your files or has a question; it also stops a save that is still running. While a check runs, reading and saving wait for it. While a file is open, the app keeps asking the
+your files or has a question; it also stops a save that is still running. While a check runs, reading and saving wait for it,
+for up to two minutes. After that, reading fails until the check is done, and a save stops as incomplete. While a file is open, the app keeps asking the
 server whether you may still read it, so it can stay readable for up to 10 minutes after your access ended.
 
 ## Encrypted workspaces on your own server

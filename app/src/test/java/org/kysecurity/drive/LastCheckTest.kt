@@ -109,8 +109,8 @@ class LastCheckTest {
         var ended: Throwable? = null
         val reader = thread(isDaemon = true) { ended = runCatching(read).exceptionOrNull() }
         val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (reader.state != Thread.State.WAITING && reader.isAlive && System.nanoTime() < limit) Thread.sleep(1)
-        assertEquals("it waits", Thread.State.WAITING, reader.state)
+        while (reader.state != Thread.State.TIMED_WAITING && reader.isAlive && System.nanoTime() < limit) Thread.sleep(1)
+        assertEquals("it waits", Thread.State.TIMED_WAITING, reader.state)
         go.countDown()
         reader.join(5_000)
         check.join(5_000)
@@ -128,6 +128,47 @@ class LastCheckTest {
         assertTrue(whileChecking(file.stands) { refused } is NotShown)
         shows(vault)
         assertTrue(whileChecking(open().stands) { last.end(); error("the link ended") } is NotShown)
+    }
+
+    @Test
+    fun aReadGivesUpOnACheckThatTakesTooLong() {
+        val last = LastCheck(waitMs = 300) { ends++ }
+        val again = { error("checked again") }
+        last.check(at) { Files(vault, null) }
+        val file = last.open(vault, item, at, again) { from, entry, stands -> Opened(from, entry, stands) }
+        lateinit var late: Opened
+        last.check(at) {
+            assertThrows(StillChecking::class.java) { file.stands() }
+            val since = System.nanoTime()
+            assertThrows("counted from the check's start", StillChecking::class.java) { file.stands() }
+            assertTrue(System.nanoTime() - since < TimeUnit.MILLISECONDS.toNanos(200))
+            Files(vault, null)
+        }
+        file.stands() // goes on
+        assertThrows(StillChecking::class.java) {
+            last.open(vault, item, at, again) { from, entry, stands ->
+                late = Opened(from, entry, stands)
+                thread(isDaemon = true) { last.check(at) { Thread.sleep(2_000); Files(vault, null) } }
+                while (last.good(vault, at)) Thread.sleep(1)
+                late
+            }
+        }
+        assertEquals("closed at once", 1, late.closed)
+        assertEquals(0, ends)
+    }
+
+    @Test
+    fun whatAnOlderRefusalClosesIsNeverFromANewerCheck() {
+        lateinit var newer: Thread
+        lateinit var last: LastCheck
+        last = LastCheck {
+            newer = thread(isDaemon = true) { last.check(at) { Files(vault, null) } }
+            newer.join(200)
+            assertTrue("shown while the older files are being closed", newer.isAlive)
+        }
+        last.check(at) { refused }
+        newer.join(5_000)
+        assertTrue(last.good(vault, at))
     }
 
     @Test

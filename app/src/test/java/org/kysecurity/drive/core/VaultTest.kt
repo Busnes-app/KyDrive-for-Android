@@ -10,6 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -224,8 +225,8 @@ class VaultTest {
         assertThrows(TransferError::class.java) { download(10) }
     }
 
-    /** A server that sends [head] at once and then a byte every 20 ms, for ever. Null: never a whole header. */
-    private fun <T> dripping(head: String?, ask: (Api) -> T): T = ServerSocket(0, 8, InetAddress.getLoopbackAddress()).use { socket ->
+    /** A server that sends [status] and [head] at once and then a byte every 20 ms, for ever. Null: never a whole header. */
+    private fun <T> dripping(head: String?, status: String = "200 OK", ask: (Api) -> T): T = ServerSocket(0, 8, InetAddress.getLoopbackAddress()).use { socket ->
         thread(isDaemon = true) {
             runCatching {
                 while (true) {
@@ -234,7 +235,7 @@ class VaultTest {
                         runCatching {
                             client.use {
                                 val out = it.getOutputStream()
-                                out.write("HTTP/1.1 200 OK\r\n${head ?: "X-Slow: "}".toByteArray())
+                                out.write("HTTP/1.1 $status\r\n${head ?: "X-Slow: "}".toByteArray())
                                 while (true) {
                                     out.write('a'.code)
                                     out.flush()
@@ -270,6 +271,12 @@ class VaultTest {
                 }
             }
         }
+        dripping(body, "401 Unauthorized") { slow -> // no plain 401: its code never came
+            val asks = listOf({ slow.vaultAccount(ms = 300) }, { slow.personalVault(ms = 300) }, { slow.vaultAccess("v", ms = 300) }, {
+                RandomAccessFile(tmp.newFile(), "rw").use { slow.vaultDownload("v", "f", 3, 1_000_000, it, ms = 300) }
+            })
+            for ((i, ask) in asks.withIndex()) assertEquals("$i", Verdict.OUTAGE, slow.judge(assertThrows(IOException::class.java) { ask() }))
+        }
         assertEquals("a gigabyte may take over a day at 8 KB a second", 120_000 + 125_000_000L, downloadMs(1_000_000_000))
     }
 
@@ -285,6 +292,17 @@ class VaultTest {
         }
         assertThrows(IOException::class.java) { unnamed(stuck) }
         assertThrows(IOException::class.java) { unnamed(File(tmp.root, "none/x")) }
+    }
+
+    @Test
+    fun aCheckThatTookTooLongIsAnOutage() {
+        val missing = ApiError(404, "gone", null, "/api/x", "", "")
+        for (last in listOf(null, missing)) assertEquals(Verdict.OUTAGE, api.judge(checkFailed(Exception(CHECK_TIME), last)))
+        for (other in listOf(null, "The check needs too much data")) assertEquals(Verdict.OTHER, api.judge(checkFailed(Exception(other), null)))
+        assertSame(missing, checkFailed(Exception("not found"), missing))
+        val library = File("../gocore/kydrive-server/pkg/vaultmobile/host.go")
+        assumeTrue("built without the library's source", library.exists())
+        assertTrue("the library's own words", "errors.New(\"$CHECK_TIME\")" in library.readText())
     }
 
     @Test
