@@ -17,7 +17,7 @@ internal class FakeKeys(vararg names: String) : Keys {
     /** Aliases whose next delete throws once, as a transient Keystore fault would. */
     val failDelete = mutableSetOf<String>()
 
-    fun floors() = held.keys.filter(FloorsStore::keeps)
+    fun floors() = held.keys.filter(FloorsStore::keepsKey)
 
     override fun get(alias: String): SecretKey? = when {
         busy -> throw KeyStoreException("busy")

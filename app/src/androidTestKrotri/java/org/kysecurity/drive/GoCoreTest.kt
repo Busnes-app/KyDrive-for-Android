@@ -37,8 +37,8 @@ class GoCoreTest {
     @Before
     @After
     fun forgetTheRecords() {
-        app.noBackupFilesDir.listFiles().orEmpty().filter { FloorsStore.keeps(it.name) }.forEach { it.delete() }
-        AndroidKeys.aliases().filter(FloorsStore::keeps).forEach(AndroidKeys::delete)
+        app.noBackupFilesDir.listFiles().orEmpty().filter(FloorsStore::keepsFile).forEach { it.delete() }
+        AndroidKeys.aliases().filter(FloorsStore::keepsKey).forEach(AndroidKeys::delete)
     }
 
     @Test
@@ -72,7 +72,7 @@ class GoCoreTest {
         }
         assertThrows(Exception::class.java) { Vaultmobile.openAccount(identity, unreadable) }
         floors.save(record("user-test"))
-        app.noBackupFilesDir.listFiles().orEmpty().single { FloorsStore.keeps(it.name) }.delete()
+        app.noBackupFilesDir.listFiles().orEmpty().single(FloorsStore::keepsFile).delete()
         assertThrows(Exception::class.java) { Vaultmobile.openAccount(identity, GoFloors(floors)) }
     }
 
@@ -87,8 +87,8 @@ class GoCoreTest {
         assertTrue("the record alone must not keep an erase unfinished", session.wipe())
         assertNull(session.load())
         assertFalse(session.wiping)
-        assertTrue(app.noBackupFilesDir.listFiles().orEmpty().all { FloorsStore.keeps(it.name) })
-        assertTrue(AndroidKeys.aliases().all(FloorsStore::keeps))
+        assertTrue(app.noBackupFilesDir.listFiles().orEmpty().all(FloorsStore::keepsFile))
+        assertTrue(AndroidKeys.aliases().all(FloorsStore::keepsKey))
         assertArrayEquals(data, FloorsStore(app, "org-test", "user-test").load())
     }
 }

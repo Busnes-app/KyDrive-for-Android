@@ -54,7 +54,7 @@ class FloorsStoreTest {
         store("orga", "na").save(two)
         assertArrayEquals(one, store.load())
         assertEquals(2, keys.floors().size)
-        assertTrue(dir.list()!!.all { FloorsStore.keeps(it) && "ana" !in it })
+        assertTrue(dir.listFiles()!!.all { FloorsStore.keepsFile(it) && "ana" !in it.name })
     }
 
     @Test
@@ -143,7 +143,14 @@ class FloorsStoreTest {
     @Test
     fun onlyItsOwnNamesAreKept() {
         val name = "floors-" + "a1".repeat(32)
-        for (kept in listOf(name, "$name.first", "$name.tmp")) assertTrue(kept, FloorsStore.keeps(kept))
-        for (other in listOf("session", "floors", "floors-", "x$name", "$name.bak", "$name\n", name.dropLast(1), name.uppercase())) assertFalse(other, FloorsStore.keeps(other))
+        fun file(name: String) = File(dir, name).apply { writeText("x") }
+        for (kept in listOf(name, "$name.first", "$name.tmp")) assertTrue(kept, FloorsStore.keepsFile(file(kept)))
+        val others = listOf("session", "floors", "floors-", "x$name", "$name.bak", "$name\n", name.dropLast(1), name.uppercase())
+        for (other in others) assertFalse(other, FloorsStore.keepsFile(file(other)) || FloorsStore.keepsKey(other))
+        assertTrue(FloorsStore.keepsKey(name))
+        for (other in listOf("$name.first", "$name.tmp")) assertFalse(other, FloorsStore.keepsKey(other))
+        val folder = "floors-" + "b2".repeat(32)
+        assertTrue(File(dir, folder).mkdir())
+        assertFalse("a directory is no record", FloorsStore.keepsFile(File(dir, folder)))
     }
 }

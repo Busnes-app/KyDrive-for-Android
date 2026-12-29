@@ -192,17 +192,47 @@ class SessionStoreTest {
         val floors = FloorsStore(dir, keys, "org", "ana").apply { save("seen".toByteArray()) }
         val name = keys.floors().single()
         File(dir, "$name.tmp").writeText("interrupted")
+        val folder = File(dir, "floors-" + "b2".repeat(32)) // named like a record, and none
+        val key = "$name.tmp" // a name that only a file of a record has
         for (erase in listOf({ store.wipe() }, { store.revoke("kyd_1", wipe = true) == Ending.DONE })) {
+            assertTrue(folder.mkdir() && File(folder, "x").createNewFile())
+            keys.create(key)
             assertTrue("the record kept the erase from finishing", erase())
             assertNull(store.load())
             assertFalse(store.wiping || store.removable)
             assertEquals(setOf(name), keys.held.keys)
-            assertTrue(dir.list()!!.all(FloorsStore::keeps))
+            assertTrue(dir.listFiles()!!.all(FloorsStore::keepsFile))
             assertEquals("seen", floors.load().decodeToString())
             store.save(session, linking = true)
         }
         store.revoke("kyd_1", wipe = false)
         assertEquals("seen", floors.load().decodeToString())
+    }
+
+    @Test
+    fun aWipeIsNotedBeforeItTouchesTheLinkAndMakesRoomForTheNote() {
+        val dir = sealed.parentFile!!
+        val marker = File(dir, "wiping")
+        // What is there when the app lock is forgotten, the first step that can't be taken back.
+        val seen = mutableListOf<List<Boolean>>()
+        val caches = kept.drop(1).map { it.parentFile!! }
+        fun wipe() = SessionStore(dir, caches, keys, {}, { seen += listOf(marker.exists(), "session" in keys.held && sealed.exists(), kept.drop(1).any { it.exists() }) }).wipe()
+        assertTrue(wipe())
+        assertEquals("the marker is there, the link and the copies still are", listOf(true, true, true), seen.single())
+
+        // No marker can be stored: the copies go first, the link after them, and the wipe says it isn't finished.
+        store.save(session, linking = true)
+        kept.drop(1).forEach { it.writeText("x") }
+        assumeTrue(dir.setWritable(false) && !File(dir, "probe").runCatching { createNewFile() }.getOrDefault(false))
+        try {
+            assertFalse(wipe())
+        } finally {
+            dir.setWritable(true)
+        }
+        assertEquals("the copies went before the link was touched", listOf(false, true, false), seen.last())
+        assertFalse("session" in keys.held)
+        assertTrue(wipe())
+        assertFalse(sealed.exists() || marker.exists())
     }
 
     @Test

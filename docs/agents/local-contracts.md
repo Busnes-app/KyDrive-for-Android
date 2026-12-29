@@ -74,13 +74,15 @@
   with a message and leaves the phone's file alone, a backup that points to one switches itself off
   and says so once, and a DocumentsProvider leaves the workspace out of its roots. No text may claim
   such a file was uploaded or backed up.
-- Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token,
-  with a marker that resumes a wipe after a crash. The marker goes only once no key and no file but
-  the safety records is left; until then `load` gives no session and no new link is stored. A session that cannot be read is kept;
-  only a new link may replace its key.
+- Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token, with a
+  marker, on the disk before the link is touched, that resumes a wipe after a crash. If the marker can't
+  be stored, cached and offline copies go first to make room; the erase goes on even without it. The
+  marker goes only once no key and no file but the safety records is left; until then `load` gives no
+  session and no new link is stored. A session that cannot be read is kept; only a new link may replace
+  its key.
 - `FloorsStore` keeps one safety record per account: the newest workspace states this phone has seen, which
   a server may never go below. It is the only thing every erase and sign-out leaves, file and Keystore key
-  (`FloorsStore.keeps`), and neither names the account. A record that is lost or can't be read is an
+  (`FloorsStore.keepsFile`, `keepsKey`), and neither names the account. A record that is lost or can't be read is an
   error, never an empty one: the Go library would start afresh.
 - The Go library in `gocore/` does the cryptography and the checks for encrypted workspaces; Kotlin does
   HTTP, TLS, Keystore, files and screens and never decides that something is genuine. The submodule's

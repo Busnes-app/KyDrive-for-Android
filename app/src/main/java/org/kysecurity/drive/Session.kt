@@ -313,10 +313,10 @@ class SessionStore internal constructor(
 
     /**
      * Crypto-shreds everything this app holds: the keys first, which makes the token and anything
-     * else under them unreadable at once, then the files. A marker written before anything else
-     * makes an interrupted wipe resume on the next [load]. Idempotent; safe when unlinked.
+     * else under them unreadable at once, then the files. A marker, on the disk before the link is
+     * touched, makes an interrupted wipe resume on the next [load]. Idempotent; safe when unlinked.
      *
-     * Only the safety records stay, files and keys ([FloorsStore.keeps]).
+     * Only the safety records stay, files and keys ([FloorsStore.keepsFile], [FloorsStore.keepsKey]).
      *
      * True once nothing else is left. Otherwise the marker stays: [load] gives no session and goes on
      * with the wipe, and [save] refuses a new link until it is finished.
@@ -324,17 +324,36 @@ class SessionStore internal constructor(
     fun wipe(): Boolean = synchronized(LOCK) {
         cached = null
         unkept.clear()
-        runCatching { marker.createNewFile() } // tried again below if anything is left
         closeFiles()
+        if (!mark()) {
+            // Most likely the storage is full. The copies of files go first, with the link still whole: an
+            // interruption here leaves a linked phone to erase again, not half an erase that nobody finishes.
+            copies().forEach { it.deleteRecursively() }
+            mark() // if it still can't be stored, erasing what can be erased is better than nothing
+        }
         runCatching(forgetApp)
-        val aliases = { keys.aliases().filterNot(FloorsStore::keeps) }
+        val aliases = { keys.aliases().filterNot(FloorsStore::keepsKey) }
         runCatching(aliases).getOrDefault(emptyList()).forEach { runCatching { keys.delete(it) } }
-        val held = { caches.flatMap { it.listFiles().orEmpty().toList() } + dir.listFiles().orEmpty().filter { it != marker && !FloorsStore.keeps(it.name) } }
+        val held = { copies() + dir.listFiles().orEmpty().filter { it != marker && !FloorsStore.keepsFile(it) } }
         held().forEach { it.deleteRecursively() }
-        val done = held().isEmpty() && runCatching { aliases().isEmpty() }.getOrDefault(false)
-        if (done) marker.delete() else runCatching { marker.createNewFile() }
+        val done = held().isEmpty() && runCatching { aliases().isEmpty() }.getOrDefault(false) &&
+            runCatching { (caches.filter { it.exists() } + dir).forEach { it.syncDirectory() } }.isSuccess
+        if (done) {
+            marker.delete()
+            runCatching { dir.syncDirectory() } // a marker that came back would erase the next link
+        } else {
+            mark()
+        }
         done && !marker.exists()
     }
+
+    private fun copies() = caches.flatMap { it.listFiles().orEmpty().toList() }
+
+    /** Notes on the disk that a wipe has begun. False when that can't be stored. */
+    private fun mark(): Boolean = runCatching {
+        marker.createNewFile()
+        dir.syncDirectory()
+    }.isSuccess && marker.exists()
 
     internal companion object {
         /** Taken by load, save, wipe, revoke and pin replacement, process-wide. */

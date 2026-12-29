@@ -3,15 +3,15 @@ package org.kysecurity.drive
 import android.content.Context
 import java.io.File
 import java.io.IOException
-import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 
 /**
  * One account's safety record: the newest state of its workspaces this phone has seen, which a server
  * may never go below. The Go library writes and reads it as a whole (`Floors` in `pkg/vaultmobile`).
  *
- * It is the one thing that stays after a sign-out, an unlink and every erase ([keeps]): a phone that
+ * It is the one thing that stays after a sign-out, an unlink and every erase ([keepsFile], [keepsKey]): a phone that
  * forgot it would accept an old state again. Each account has its own file in [dir], sealed with its own
  * Keystore key, and both are named after a hash, so neither names the account.
  */
@@ -48,7 +48,7 @@ internal class FloorsStore(private val dir: File, private val keys: Keys, org: S
             load() // a record that went missing is not replaced
             // Before the key: a key without either file means a lost record.
             if (!first.createNewFile()) throw IOException("could not store this phone's safety record")
-            sync()
+            dir.syncDirectory()
         }
         val key = keys.get(name) ?: if (started) throw IOException("the key of this phone's safety record is missing") else keys.create(name)
         val new = if (started) next else first
@@ -57,18 +57,20 @@ internal class FloorsStore(private val dir: File, private val keys: Keys, org: S
             it.fd.sync()
         }
         if (!new.renameTo(file)) throw IOException("could not store this phone's safety record")
-        sync()
+        dir.syncDirectory()
     }
-
-    private fun sync() = FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
 
     companion object {
         private const val PREFIX = "floors-"
-        private val KEPT = Regex("floors-[0-9a-f]{64}(\\.(first|tmp))?")
+        private val KEY = Regex("floors-[0-9a-f]{64}")
+        private val FILE = Regex("floors-[0-9a-f]{64}(\\.(first|tmp))?")
         private val LOCK = Any()
 
-        /** Whether an erase leaves the file or Keystore key called [name]. */
-        fun keeps(name: String): Boolean = KEPT.matches(name)
+        /** Whether an erase leaves the Keystore key called [alias]. */
+        fun keepsKey(alias: String): Boolean = KEY.matches(alias)
+
+        /** Whether an erase leaves [file]: a record or a write of one, never a directory. */
+        fun keepsFile(file: File): Boolean = FILE.matches(file.name) && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
 
         private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     }
