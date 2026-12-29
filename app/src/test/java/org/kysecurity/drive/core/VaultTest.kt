@@ -160,7 +160,7 @@ class VaultTest {
     }
 
     private fun download(plain: Long, into: (RandomAccessFile) -> Unit = {}): ByteArray =
-        RandomAccessFile(tmp.newFile(), "rw").use { f -> api.vaultDownload("v 1", "f1", 3, plain, f).also { into(f) } }
+        RandomAccessFile(tmp.newFile(), "rw").use { f -> api.vaultDownload("v/1", "f1", 3, plain, f).also { into(f) } }
 
     @Test
     fun aDownloadKeepsTheBytesAndTheManifest() {
@@ -173,7 +173,7 @@ class VaultTest {
             assertArrayEquals(body, ByteArray(it.length().toInt()).also(it::readFully))
         }
         assertEquals(manifest, got.decodeToString())
-        assertEquals("GET /api/vaults/v%201/files/f1/versions/3 format=2 body=", asked.single())
+        assertEquals("GET /api/vaults/v%2F1/files/f1/versions/3 format=2 body=", asked.single())
         headers = mapOf("Kydrive-Vault-Revision" to "***")
         assertThrows(TransferError::class.java) { download(198_400) }
         headers = emptyMap()
