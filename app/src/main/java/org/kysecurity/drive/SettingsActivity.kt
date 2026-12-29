@@ -75,12 +75,14 @@ class SettingsActivity : SecureActivity() {
         findViewById<TextView>(R.id.server).text = s.host
         findViewById<TextView>(R.id.user).text = s.user
         findViewById<TextView>(R.id.device).text = s.device
+        val action = if (s.signedIn) R.string.sign_out else R.string.unlink
+        findViewById<TextView>(R.id.unlink).setText(action)
         findViewById<View>(R.id.unlink).setOnClickListener {
             MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.unlink)
-                .setMessage(branded(R.string.unlink_body, s.host))
+                .setTitle(action)
+                .setMessage(branded(if (s.signedIn) R.string.sign_out_body else R.string.unlink_body, s.host))
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.unlink) { _, _ -> unlink(store, s) }
+                .setPositiveButton(action) { _, _ -> unlink(store, s) }
                 .show()
         }
     }
@@ -152,8 +154,8 @@ class SettingsActivity : SecureActivity() {
             val (reached, erased) = withContext(Dispatchers.IO) { runCatching { s.api(this@SettingsActivity).unlink() }.isSuccess to store.wipe() }
             val text = when {
                 !erased -> branded(R.string.unlink_unfinished)
-                reached -> getString(R.string.unlink_done)
-                else -> getString(R.string.unlink_offline, s.host)
+                reached -> getString(if (s.signedIn) R.string.sign_out_done else R.string.unlink_done)
+                else -> getString(if (s.signedIn) R.string.sign_out_offline else R.string.unlink_offline, s.host)
             }
             Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
             finish()

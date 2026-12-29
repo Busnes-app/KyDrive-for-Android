@@ -29,7 +29,7 @@ class DeviceSigningKey private constructor(val alias: String) : DeviceKey {
 
     companion object {
         // Storage contract: sessions name their key by this prefix plus a random suffix.
-        private const val PREFIX = "kydrive-device-signing-v1-"
+        internal const val PREFIX = "kydrive-device-signing-v1-"
 
         /** A fresh key for one link. */
         fun create(): DeviceSigningKey {

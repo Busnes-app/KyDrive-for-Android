@@ -23,6 +23,9 @@ class ApiError(val status: Int, val code: String, val wipe: Boolean?, val path: 
     /** The request's date is too far from the server's clock. It says nothing about the link. */
     val clockOff: Boolean get() = status == 401 && code == "device_clock"
 
+    /** Only the sign-in is over: the link stands, and the person signs in once more. */
+    val signInAgain: Boolean get() = status == 401 && code == "sign_in_again"
+
     /** KyDrive's own answer that the person's organization is stopped for now. It ends nothing. */
     val inactive: Boolean get() = status == 403 && reason == "org_not_active"
 }
@@ -78,7 +81,14 @@ class Api(
      * A `200` counts only with the answer that route gives; anything else throws too.
      */
     internal fun probe(asked: String): Throwable? =
-        runCatching { if (asked == DEVICE) Drive(this, MemoryMarks()).workspaces() else account() }.exceptionOrNull()
+        runCatching {
+            when {
+                asked != DEVICE -> account()
+                // A read-only link hears of its end on this route however old its sign-in is.
+                readOnly(token) -> vaultAccount()
+                else -> Drive(this, MemoryMarks()).workspaces()
+            }
+        }.exceptionOrNull()
 
     /** Revokes this device on the server. Already revoked counts as done. */
     fun unlink() {

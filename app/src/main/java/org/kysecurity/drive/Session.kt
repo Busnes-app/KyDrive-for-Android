@@ -22,6 +22,7 @@ import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.UnrecoverableKeyException
+import java.util.Base64
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -30,8 +31,12 @@ import javax.crypto.SecretKey
  * signing key ([DeviceSigningKey]; empty for a phone linked before signing) and its TLS [pin]
  * (null for a phone linked before pinning: its next 2xx answer pins the leaf it came over).
  * [marks]: this phone keeps a list of what is encrypted ([SessionStore.marks]).
+ * [org] and [deviceId] belong to a link made by signing in ([SignInFlow]) and are empty for a scanned one.
  */
-data class Session(val origin: String, val token: String, val userId: String, val user: String, val device: String, val keyAlias: String = "", val pin: TlsPin? = null, val marks: Boolean = false) {
+data class Session(val origin: String, val token: String, val userId: String, val user: String, val device: String, val keyAlias: String = "", val pin: TlsPin? = null, val marks: Boolean = false, val org: String = "", val deviceId: String = "") {
+    /** Made by signing in with an account. Such a link only reads, and needs a new sign-in about once a day. */
+    val signedIn: Boolean get() = deviceId.isNotEmpty()
+
     val host: String get() = origin.removePrefix("https://")
 
     /** A key the session names but the Keystore lost signs nothing, and the server refuses the token. */
@@ -64,6 +69,14 @@ enum class Ending {
 
 /** A new link has to wait: the wipe before it isn't finished. */
 class UnfinishedWipe : IOException("the last wipe is not finished")
+
+/**
+ * A sign-in between its start and its end: the alias of the signing key it offers, the browser half
+ * ([BrowserSignIn.save]; null once a link was accepted) and the server's leaf met at the start. It
+ * stays until a sign-in succeeds, so that the next try offers the same key: should an answer get
+ * lost, the server holds either the session's key or this one.
+ */
+internal class KeptSignIn(val key: String, val saved: ByteArray? = null, val leaf: String? = null)
 
 /** The app's Keystore entries, as [SessionStore] and [FloorsStore] need them. */
 internal interface Keys {
@@ -98,6 +111,7 @@ class SessionStore internal constructor(
         OpenProvider::forget,
         {
             DemoMode.exit()
+            HostedSignIn.reset()
             ReviewExchangeState.reset()
             val app = context.applicationContext
             val others = listOf(Settings.PREFS, OUTAGE_PREFS).map { app.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().commit() }
@@ -118,6 +132,10 @@ class SessionStore internal constructor(
      */
     private val encrypted = File(dir, "encrypted")
     private val encryptedNext = File(dir, "encrypted.tmp")
+
+    /** The account's vault identity, for the session it names only; and a [KeptSignIn]. Neither opens while the phone is locked. */
+    private val identity = File(dir, IDENTITY)
+    private val signIn = File(dir, SIGN_IN)
 
     fun load(): Session? = synchronized(LOCK) { read() }
 
@@ -146,7 +164,7 @@ class SessionStore internal constructor(
         runCatching {
             val json = JSONObject(unseal(checkNotNull(keys.get(ALIAS)), file.readBytes()).toString(Charsets.UTF_8))
             val pin = json.optString("pin").takeIf { it.isNotEmpty() }?.let { TlsPin(it, json.optString("identity_key").ifEmpty { null }, json.optLong("pin_issued_at")) }
-            Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin, json.optBoolean("marks"))
+            Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin, json.optBoolean("marks"), json.optString("org"), json.optString("device_id"))
         }.onSuccess { cached = it }.getOrNull()
 
     /** Stores [s]. Only a new link, [linking], may replace a session key the Keystore can no longer use. */
@@ -155,7 +173,7 @@ class SessionStore internal constructor(
         val s = session.copy(marks = session.marks || encrypted.exists() || encryptedNext.exists() || cached?.let { it.token == session.token && it.marks } == true)
         if (wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
         if (linking) dir.syncDirectory() // the marker of an earlier wipe must not come back after a power cut
-        val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias).put("marks", s.marks)
+        val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias).put("marks", s.marks).put("org", s.org).put("device_id", s.deviceId)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
         val data = json.toString().toByteArray()
         val sealed = try {
@@ -169,6 +187,68 @@ class SessionStore internal constructor(
         tmp.writeBytes(sealed)
         check(tmp.renameTo(file)) { "could not store the session" }
         cached = s
+    }
+
+    /**
+     * Stores [next], which a finished sign-in made, in place of the session holding [expected] (null:
+     * there was none). It lands only while that is still so and [next]'s signing key still exists: a
+     * wipe or an unlink during the sign-in is never undone. The replaced link's identity and signing key go.
+     */
+    fun signedIn(expected: String?, next: Session): Unit = synchronized(LOCK) {
+        val old = read()
+        if (wiping) throw UnfinishedWipe()
+        if (old?.token != expected || next.keyAlias !in keys.aliases()) throw IOException("the session has ended")
+        save(next, linking = true)
+        runCatching { drop(identity) }
+        runCatching { drop(signIn) }
+        old?.keyAlias?.takeIf { it.isNotEmpty() && it != next.keyAlias }?.let { runCatching { keys.delete(it) } }
+    }
+
+    /** The vault identity of [s]'s sign-in; null when there is none, or none that can be read now. */
+    fun identity(s: Session): ByteArray? = synchronized(LOCK) {
+        runCatching {
+            val json = JSONObject(unseal(checkNotNull(keys.get(IDENTITY)), identity.readBytes()).toString(Charsets.UTF_8))
+            check(json.getString("link") == digest(s.token))
+            Base64.getDecoder().decode(json.getString("identity"))
+        }.getOrNull()
+    }
+
+    /** Stores [data] as the identity of the session holding [token], only while that is the stored one. */
+    fun saveIdentity(token: String, data: ByteArray): Unit = synchronized(LOCK) {
+        if (read()?.token != token) throw IOException("the session has ended")
+        store(identity, JSONObject().put("link", digest(token)).put("identity", Base64.getEncoder().encodeToString(data)))
+    }
+
+    /** The sign-in this phone waits for or last tried; null when there is none, or none that can be read now. */
+    internal fun keptSignIn(): KeptSignIn? = synchronized(LOCK) {
+        runCatching {
+            val json = JSONObject(unseal(checkNotNull(keys.get(SIGN_IN)), signIn.readBytes()).toString(Charsets.UTF_8))
+            KeptSignIn(json.getString("key"), json.optString("saved").ifEmpty { null }?.let(Base64.getDecoder()::decode), json.optString("leaf").ifEmpty { null })
+        }.getOrNull()
+    }
+
+    /** Stores [kept], unless a wipe took its signing key meanwhile. */
+    internal fun keepSignIn(kept: KeptSignIn): Unit = synchronized(LOCK) {
+        read()
+        if (wiping) throw UnfinishedWipe()
+        if (kept.key !in keys.aliases()) throw IOException("the sign-in has ended")
+        store(signIn, JSONObject().put("key", kept.key).put("saved", kept.saved?.let(Base64.getEncoder()::encodeToString).orEmpty()).put("leaf", kept.leaf.orEmpty()))
+    }
+
+    /** Replaces [target] whole, under a new Keystore key of the same name. */
+    private fun store(target: File, json: JSONObject) {
+        val tmp = File(dir, "${target.name}.tmp")
+        tmp.outputStream().use {
+            it.write(seal(keys.create(target.name), json.toString().toByteArray()))
+            it.fd.sync()
+        }
+        check(tmp.renameTo(target)) { "could not store ${target.name}" }
+    }
+
+    /** Deletes a file of [store], its key first. */
+    private fun drop(target: File) {
+        keys.delete(target.name)
+        for (f in listOf(File(dir, "${target.name}.tmp"), target)) check(f.delete() || !f.exists()) { "could not delete ${target.name}" }
     }
 
     /**
@@ -265,7 +345,7 @@ class SessionStore internal constructor(
     /**
      * Ends the link after a confirmed revocation, but only while [token]'s session is still the
      * stored one: a late answer about an old link never touches its replacement. Without [wipe]
-     * only the session, its key and its signing key go; every other key and file stays.
+     * only the session, its key, its signing key and its vault identity go; every other key and file stays.
      *
      * It is recorded first. While anything it calls for is left, [Ending.UNFINISHED], [load] gives
      * no session and tries again.
@@ -291,6 +371,12 @@ class SessionStore internal constructor(
         return runCatching {
             // The signing key goes first: without it, a session file that stays can't be used.
             if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
+            // A sign-in's identity and any other signing key it offered go too.
+            if (s.signedIn) {
+                drop(identity)
+                drop(signIn)
+                keys.aliases().filter { it.startsWith(DeviceSigningKey.PREFIX) }.forEach(keys::delete)
+            }
             // The note goes with the session. An empty list says "damaged" to the next link.
             if (s.marks && !encryptedNext.exists()) encrypted.createNewFile()
             check(file.delete()) { "could not delete the session" }
@@ -391,6 +477,10 @@ class SessionStore internal constructor(
         @Volatile internal var begun = false
 
         internal const val ALIAS = "session"
+
+        /** Files, and the Keystore keys that seal them. */
+        internal const val IDENTITY = "identity"
+        internal const val SIGN_IN = "signin"
     }
 }
 
@@ -416,6 +506,8 @@ internal object AndroidKeys : Keys {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
             .setIsStrongBoxBacked(strongBox)
+            // Background work needs the session, and never these two.
+            .setUnlockedDeviceRequired(alias == SessionStore.IDENTITY || alias == SessionStore.SIGN_IN)
             .build()
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
     }

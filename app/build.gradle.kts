@@ -60,7 +60,11 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
     buildConfigField("String", "DEFAULT_THEME_PAIR", "\"$defaultThemePair\"")
     // Krotri's hosted origin, legal pages and store-review pairing endpoint; Ky builds have none.
     val krotri = profile == "krotri"
-    buildConfigField("String", "HOSTED_SERVER", if (krotri) "\"https://drive.krotri.app\"" else "\"\"")
+    val hosted = "drive.krotri.app"
+    buildConfigField("String", "HOSTED_SERVER", if (krotri) "\"https://$hosted\"" else "\"\"")
+    // Where a sign-in's page must be, and the host whose link ends it (src/krotri/AndroidManifest.xml).
+    buildConfigField("String", "IDENTITY_ORIGIN", if (krotri) "\"https://id.krotri.app\"" else "\"\"")
+    if (krotri) manifestPlaceholders["signInHost"] = hosted
     buildConfigField("String", "REVIEW_PAIR_URL", if (krotri) "\"https://id.demo.krotri.app/review/pair\"" else "\"\"")
     buildConfigField("String", "REVIEW_APP_ORIGIN", if (krotri) "\"https://drive.demo.krotri.app\"" else "\"\"")
     buildConfigField("String", "EULA_URL", if (krotri) "\"https://krotri.com/eula.html\"" else "\"\"")
@@ -74,6 +78,7 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
 
 // Every exported component is reachable by any app on the device. The merged manifest must
 // export exactly these; checkExportedComponents<Variant> fails on anything else.
+val signInCallback = "org.kysecurity.drive.SignInCallbackActivity" // Krotri only: the link that ends a sign-in
 val allowedExportedComponents = setOf(
     "org.kysecurity.drive.MainActivity", // launcher
     // Third-party; callers need the platform DUMP permission.
@@ -369,7 +374,8 @@ androidComponents.onVariants(androidComponents.selector().withFlavor("brand" to 
 
 androidComponents.onVariants { variant ->
     val mergedManifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
-    val allowed = allowedExportedComponents
+    val krotri = variant.productFlavors.any { it.second == "krotri" }
+    val allowed = if (krotri) allowedExportedComponents + signInCallback else allowedExportedComponents
     val gate = tasks.register("checkExportedComponents${variant.name.replaceFirstChar { it.uppercase() }}") {
         group = "verification"
         description = "Fails if the merged manifest exports a component outside the allowlist."

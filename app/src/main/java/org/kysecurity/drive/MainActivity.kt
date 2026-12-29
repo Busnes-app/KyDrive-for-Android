@@ -22,6 +22,7 @@ import com.google.android.material.snackbar.Snackbar
 import com.journeyapps.barcodescanner.ScanContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kysecurity.drive.core.ApiError
@@ -40,12 +41,15 @@ import org.kysecurity.drive.core.ReviewExchangeResult
 import org.kysecurity.drive.core.ReviewFailure
 import org.kysecurity.drive.core.ReviewPairing
 import org.kysecurity.drive.core.SharedItem
+import org.kysecurity.drive.core.SignInFailed
+import org.kysecurity.drive.core.SignInProblem
 import org.kysecurity.drive.core.TlsPin
 import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.core.saveTo
 import org.kysecurity.drive.core.Workspace
+import org.kysecurity.drive.core.vaultAccount
 import org.kysecurity.drive.lock.Lock
 import java.io.IOException
 
@@ -104,7 +108,7 @@ class MainActivity : SecureActivity() {
         for (id in listOf(R.id.settings, R.id.open_settings)) {
             findViewById<View>(id).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         }
-        findViewById<View>(R.id.signin_account).setOnClickListener { openHostedAccountSignIn() }
+        findViewById<View>(R.id.signin_account).setOnClickListener { signIn() }
         findViewById<View>(R.id.enter_code).setOnClickListener { showEnterCodeDialog() }
         findViewById<View>(R.id.scan).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
         findViewById<View>(R.id.scan_secondary).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
@@ -133,6 +137,12 @@ class MainActivity : SecureActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { ReviewExchangeState.inFlight.collect { render() } }
+                launch { HostedSignIn.working.drop(1).collect { if (it) render() else refresh() } }
+                launch {
+                    HostedSignIn.outcome.collect { outcome ->
+                        if (outcome != null && !isFinishing && !isDestroyed) HostedSignIn.take()?.let { signInOutcome(it) }
+                    }
+                }
                 launch {
                     ReviewExchangeState.pendingOutcome.collect { outcome ->
                         if (outcome != null && !isFinishing && !isDestroyed) {
@@ -149,6 +159,12 @@ class MainActivity : SecureActivity() {
         placeRail()
         Work.changed = ::load
         if (linking) return
+        // A sign-in that is being finished may have stored its session but not its keys yet.
+        if (HostedSignIn.working.value) render() else refresh()
+    }
+
+    /** Shows the link this phone holds now. */
+    private fun refresh() {
         val loaded = store.load()
         val nowDemo = loaded == null && DemoMode.active
         if (loaded != session || nowDemo != demoActive) setSession(loaded, nowDemo)
@@ -168,7 +184,13 @@ class MainActivity : SecureActivity() {
     private var keyAsked = false
 
     /** A load the server answered: its [place], and the [rows] or why there are none. */
-    private class Loaded(val place: Place?, val rows: List<Row>, val blocked: Exception?)
+    private class Loaded(val place: Place?, val rows: List<Row>, val blocked: Exception?, val paused: Verdict? = null)
+
+    /** A signed-in link has no plain files, and this version does not open encrypted ones. */
+    private fun signedIn(s: Session): Loaded {
+        s.api(this).vaultAccount()
+        return Loaded(null, emptyList(), Encrypted(server = true), if (store.identity(s) == null) Verdict.SIGN_IN else null)
+    }
 
     private fun backend(s: Session?, demo: Boolean): DriveBackend =
         if (demo) DemoMode.backend() ?: throw IOException("demo ended") else RealDriveBackend(checkNotNull(s).drive(this))
@@ -184,6 +206,7 @@ class MainActivity : SecureActivity() {
         loadJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    if (s != null && s.signedIn) return@runCatching signedIn(s)
                     val d = backend(s, demo)
                     // A phone linked before pinning learns the server's identity key here, over its pinned leaf.
                     if (s != null && !demo && !keyAsked && s.pin?.identityKey == null) s.api(this@MainActivity).account().also { keyAsked = true }
@@ -201,7 +224,7 @@ class MainActivity : SecureActivity() {
             setLoading(false)
             if (session != s || demoActive != demo || tab != forTab) return@launch
             result.onSuccess { loaded ->
-                paused = null
+                paused = loaded.paused
                 outageClock(this@MainActivity).answered()
                 blocked = loaded.blocked
                 if (place == null && loaded.place != null) stack += if (forTab == R.id.nav_files) loaded.place else loaded.place.copy(title = getString(R.string.nav_shared))
@@ -523,6 +546,72 @@ class MainActivity : SecureActivity() {
 
     // ---- linking ----
 
+    private fun signIn() {
+        // A phone linked with a code stays linked that way until it is unlinked.
+        if (session?.signedIn == false) openHostedAccountSignIn() else HostedSignIn.start(this)
+    }
+
+    private suspend fun signInOutcome(outcome: HostedSignIn.Outcome) {
+        if (outcome is HostedSignIn.Outcome.Page) return openSignIn(outcome.url)
+        refresh()
+        val s = session
+        when (outcome) {
+            is HostedSignIn.Outcome.Done -> {
+                if (s != null) snack(getString(R.string.signin_done, s.user))
+                if (outcome.first) offerLock()
+            }
+            is HostedSignIn.Outcome.Failed -> {
+                val e = outcome.error
+                when {
+                    // A server that doesn't offer it yet: the browser and a code, as before.
+                    e is SignInFailed && e.problem == SignInProblem.UNAVAILABLE && s == null -> openHostedAccountSignIn()
+                    e is SignInFailed -> signInNotice(getString(R.string.signin_failed_title), signInText(e.problem))
+                    s != null -> failed(s, e)
+                    else -> snack(linkFailure(e, Uri.parse(BuildConfig.HOSTED_SERVER).host.orEmpty()))
+                }
+            }
+            is HostedSignIn.Outcome.Page -> Unit
+        }
+    }
+
+    /** Opens the checked page [url] in a listed browser, once Android would bring its answer back here. */
+    private fun openSignIn(url: String) {
+        if (!Browsers.returnsHere(this, BuildConfig.HOSTED_SERVER)) {
+            return signInNotice(branded(R.string.signin_links_title), getString(R.string.signin_links_body)) {
+                setPositiveButton(R.string.signin_links_open) { _, _ ->
+                    open(Intent(android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }
+        }
+        val browsers = Browsers.usable(this)
+        when (browsers.size) {
+            0 -> signInNotice(getString(R.string.signin_failed_title), getString(R.string.signin_no_browser))
+            1 -> open(browsers.single().open(url))
+            else -> MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.signin_browser_title)
+                .setItems(browsers.map { it.title }.toTypedArray()) { _, i -> open(browsers[i].open(url)) }
+                .show()
+        }
+    }
+
+    private fun signInNotice(title: String, text: String, more: MaterialAlertDialogBuilder.() -> Unit = {}) {
+        MaterialAlertDialogBuilder(this).setTitle(title).setMessage(text).setNegativeButton(R.string.cancel, null).apply(more).show()
+    }
+
+    private fun signInText(problem: SignInProblem): String = when (problem) {
+        SignInProblem.UNAVAILABLE -> getString(R.string.signin_unavailable)
+        SignInProblem.CANCELLED -> getString(R.string.signin_cancelled)
+        SignInProblem.EXPIRED -> getString(R.string.signin_expired)
+        SignInProblem.OTHER_ACCOUNT -> getString(R.string.link_other_account)
+        SignInProblem.TOO_MANY -> getString(R.string.signin_too_many)
+        SignInProblem.BUSY -> getString(R.string.signin_busy)
+        SignInProblem.REFUSED -> branded(R.string.signin_refused)
+        SignInProblem.NO_KEY -> branded(R.string.signin_no_key)
+        SignInProblem.WRONG_KEY -> branded(R.string.signin_wrong_key)
+        SignInProblem.UPDATE -> branded(R.string.signin_update)
+        SignInProblem.FAILED -> getString(R.string.signin_failed)
+    }
+
     private fun openHostedAccountSignIn() {
         val base = BuildConfig.HOSTED_SERVER.trimEnd('/')
         if (base.isEmpty()) return
@@ -530,8 +619,10 @@ class MainActivity : SecureActivity() {
     }
 
     /** Opens [url] in the browser: the hosted service's sign-in, or the server this phone is linked to. */
-    private fun browse(url: String): Boolean = try {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+    private fun browse(url: String): Boolean = open(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+
+    private fun open(intent: Intent): Boolean = try {
+        startActivity(intent)
         true
     } catch (_: ActivityNotFoundException) {
         snack(getString(R.string.no_browser))
@@ -675,6 +766,7 @@ class MainActivity : SecureActivity() {
     private fun linkFailure(e: Throwable, host: String): String = when {
         e is ApiError && e.status == 400 -> getString(R.string.link_expired)
         e is ApiError && e.inactive -> getString(R.string.error_org_inactive)
+        e is ApiError && e.clock -> getString(R.string.error_clock, host)
         e is ApiError -> branded(R.string.link_refused, e.status)
         e is UnfinishedWipe -> branded(R.string.link_wipe_unfinished)
         e.isPinMismatch() -> getString(R.string.error_pin, host)
@@ -692,7 +784,7 @@ class MainActivity : SecureActivity() {
         val s = session
         val linked = (s != null && paused == null) || demoActive
         val krotri = BuildConfig.HOSTED_SERVER.isNotEmpty()
-        val busy = linking || ReviewExchangeState.inFlight.value
+        val busy = linking || ReviewExchangeState.inFlight.value || HostedSignIn.working.value
         // A stopped organization stops a new link too, and a new link does not set the clock: only trying again is offered.
         val canLink = !linked && !busy && paused != Verdict.INACTIVE && paused != Verdict.CLOCK
         val p = stack.lastOrNull()
@@ -702,9 +794,9 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.nav).shown(linked)
         findViewById<View>(R.id.list).shown(linked && adapter.rows.isNotEmpty())
         findViewById<View>(R.id.signin_account).shown(canLink && krotri)
-        findViewById<View>(R.id.enter_code).shown(canLink && krotri)
+        findViewById<View>(R.id.enter_code).shown(canLink && krotri && s?.signedIn != true)
         findViewById<View>(R.id.scan).shown(canLink && !krotri)
-        findViewById<View>(R.id.scan_secondary).shown(canLink && krotri)
+        findViewById<View>(R.id.scan_secondary).shown(canLink && krotri && s?.signedIn != true)
         findViewById<View>(R.id.try_demo).shown(!linked && krotri && paused == null && !busy)
         findViewById<View>(R.id.retry).shown(paused != null && !busy)
         findViewById<View>(R.id.linking).shown(!linked && busy)
@@ -735,6 +827,7 @@ class MainActivity : SecureActivity() {
             paused == Verdict.OUTAGE -> getString(R.string.link_paused_title)
             paused == Verdict.CLOCK -> getString(R.string.link_clock_title)
             paused == Verdict.INACTIVE -> getString(R.string.link_org_inactive_title)
+            paused == Verdict.SIGN_IN -> getString(R.string.link_sign_in_again_title)
             paused != null -> getString(R.string.link_signed_out_title)
             krotri -> branded(R.string.signin_title)
             else -> getString(R.string.link_title)
@@ -743,7 +836,8 @@ class MainActivity : SecureActivity() {
             paused == Verdict.OUTAGE && s != null -> getString(R.string.link_paused_body, s.host)
             paused == Verdict.CLOCK && s != null -> getString(R.string.link_clock_body, s.host)
             paused == Verdict.INACTIVE -> getString(R.string.link_org_inactive_body)
-            paused != null && s != null -> getString(R.string.link_signed_out_body, s.host)
+            paused == Verdict.SIGN_IN -> getString(R.string.link_sign_in_again_body)
+            paused != null && s != null -> getString(if (s.signedIn) R.string.link_signed_in_out_body else R.string.link_signed_out_body, s.host)
             krotri -> getString(R.string.signin_body, BuildConfig.ACCOUNT_NAME)
             else -> branded(R.string.link_body)
         }

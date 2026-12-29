@@ -127,6 +127,7 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         shown == Verdict.WIPE -> context.branded(R.string.revoked)
         shown == Verdict.UNLINKED -> context.getString(R.string.unlinked_by_server, session.host)
         shown == Verdict.PAUSED -> context.getString(R.string.error_signed_out, session.host)
+        shown == Verdict.SIGN_IN -> context.getString(R.string.error_sign_in_again)
         shown == Verdict.CLOCK -> context.getString(R.string.error_clock, session.host)
         shown == Verdict.INACTIVE -> context.getString(R.string.error_org_inactive)
         e is Encrypted -> context.encryptedText(e)
