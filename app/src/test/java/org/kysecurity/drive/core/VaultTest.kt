@@ -168,16 +168,16 @@ class VaultTest {
         val sent = Base64.getUrlEncoder().withoutPadding().encodeToString(manifest.toByteArray())
         body = ByteArray(200_000) { it.toByte() }
         headers = mapOf("Kydrive-Vault-Revision" to sent)
-        val got = download(198_000) {
+        val got = download(198_400) {
             it.seek(0)
             assertArrayEquals(body, ByteArray(it.length().toInt()).also(it::readFully))
         }
         assertEquals(manifest, got.decodeToString())
         assertEquals("GET /api/vaults/v%201/files/f1/versions/3 format=2 body=", asked.single())
         headers = mapOf("Kydrive-Vault-Revision" to "***")
-        assertThrows(TransferError::class.java) { download(198_000) }
+        assertThrows(TransferError::class.java) { download(198_400) }
         headers = emptyMap()
-        assertThrows(TransferError::class.java) { download(198_000) }
+        assertThrows(TransferError::class.java) { download(198_400) }
     }
 
     @Test
