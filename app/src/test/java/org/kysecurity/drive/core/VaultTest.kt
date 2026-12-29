@@ -17,11 +17,14 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.URI
 import java.util.Base64
 import kotlin.concurrent.thread
 
@@ -292,6 +295,25 @@ class VaultTest {
         }
         assertThrows(IOException::class.java) { unnamed(stuck) }
         assertThrows(IOException::class.java) { unnamed(File(tmp.root, "none/x")) }
+    }
+
+    /** Ending the connection from another thread may have to wait for the read, so the limit is asked between reads. */
+    @Test
+    fun theLimitIsAskedAfterEveryReadOfARefusal() {
+        var reads = 0
+        val slow = object : HttpURLConnection(URI("http://127.0.0.1/api/x").toURL()) {
+            override fun connect() = Unit
+            override fun disconnect() = Unit
+            override fun usingProxy() = false
+            override fun getResponseCode() = 401
+            override fun getErrorStream() = object : InputStream() {
+                override fun read(): Int = error("read in pieces")
+                override fun read(b: ByteArray, off: Int, len: Int): Int = 1.also { reads++; b[off] = 'a'.code.toByte() }
+            }
+        }
+        val late = IOException("late")
+        assertSame(late, assertThrows(IOException::class.java) { Api.error(slow) { if (reads >= 3) throw late } })
+        assertEquals(3, reads)
     }
 
     @Test
