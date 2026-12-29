@@ -16,7 +16,8 @@ If Android would keep that answer in the browser, the app says so first and open
 you turn on **Open supported links**.
 
 A phone that signed in this way can only read. The server ends each sign-in after 24 hours at the
-latest, and the app then shows **Sign in again**. Nothing is deleted by that. Signing in again takes
+latest, and the app then shows **Sign in again**. The phone counts the 24 hours too, so files close in time without a
+connection. After a restart of the phone the app has to reach the server once before it goes on. Nothing is deleted by that. Signing in again takes
 the place of the old link, so the phone doesn't count twice.
 
 This version can sign in, but it can't open encrypted files yet. Use the browser for those.

@@ -160,14 +160,18 @@ fun outageClock(context: Context): OutageClock {
     return OutageClock(
         since = { if (prefs.contains("boot")) PhoneTime(prefs.getLong("elapsed", 0), prefs.getInt("boot", 0)) else null },
         store = { if (it == null) prefs.edit().clear().apply() else prefs.edit().putLong("elapsed", it.elapsedMs).putInt("boot", it.boot).apply() },
-        now = {
-            PhoneTime(
-                SystemClock.elapsedRealtime(),
-                runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrDefault(unknownBoot),
-            )
-        },
+        now = { phoneTime(context) },
     )
 }
+
+/** This moment, by the clock nobody can set. */
+internal fun phoneTime(context: Context) = PhoneTime(
+    SystemClock.elapsedRealtime(),
+    runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrDefault(unknownBoot),
+)
+
+/** Whether the time of the stored link's sign-in is up, by this phone's own clock ([Session.signInOver]). */
+internal fun signInOver(context: Context): Boolean = SessionStore(context).load()?.signInOver(phoneTime(context)) == true
 
 /**
  * The only way this app makes a text field: the keyboard is told not to learn or suggest

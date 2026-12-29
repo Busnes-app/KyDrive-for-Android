@@ -214,6 +214,16 @@ class VerdictTest {
     }
 
     @Test
+    fun aSpanOfRunningTimeEndsWithItsLimitOrARestart() {
+        val start = PhoneTime(1_000L, 7)
+        fun within(elapsedMs: Long, boot: Int = 7) = start.within(500, PhoneTime(elapsedMs, boot))
+        assertTrue(within(1_000) && within(1_499))
+        assertFalse(within(1_500))
+        assertFalse("an earlier moment belongs to another start", within(999))
+        assertFalse(within(1_001, boot = 8))
+    }
+
+    @Test
     fun anOutagePausesAfterADayAndAnAnswerEndsIt() {
         var since: PhoneTime? = null
         var now = PhoneTime(1_000L, 7)

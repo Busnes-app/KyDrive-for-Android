@@ -78,6 +78,7 @@ internal object HostedSignIn {
             SessionStore(app),
             keys,
             { deviceName(app) },
+            { phoneTime(app) },
         ) { token, key, pins -> driveApi(origin, token, key, pins) }
     }
 }

@@ -14,6 +14,7 @@
   KyDrive on F-Droid is unchanged.
 - Krotri Drive can sign in with a Krotri Account in the browser, without a second screen and a code,
   once the server offers it. The phone then only reads, and signs in again after 24 hours at the latest.
+  The phone counts that time itself, also without a connection, and asks the server again after a restart.
   Encrypted files still open in the browser only.
 - When the phone's clock is wrong, the app says so instead of "Signed out". A refused upload says
   whether the workspace is full or the file is too large, when the server names the reason. A part of

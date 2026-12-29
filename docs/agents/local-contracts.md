@@ -34,6 +34,9 @@
   - These tokens (`kyd_ro.`) only read. The vault identity is sealed with its own key, needs an unlocked phone, and belongs to one token.
     It opens only for the stored session, and a renewal deletes it before it stores the next one, or stops.
   - `sign_in_again` (`Verdict.SIGN_IN`) pauses and asks for a sign-in; it deletes nothing, and the hourly check goes on.
+  - The phone counts the 24 hours itself (`Session.signInOver`: running time and boot count, from just before the exchange), also with no
+    network, at every read of an open file and whenever the screen returns. A restart, or no known start, counts as over until
+    `GET /api/vault/account` confirms the sign-in (`SessionStore.signInConfirmed`); within one start no answer makes it longer.
 - The `kyd_` device token is encrypted under a non-exportable Android Keystore AES-GCM key,
   stored in `noBackupFilesDir`. It is never logged, put in a URL or shown.
 - Every token request is signed (owner, 2026-11-16): `DeviceSigningKey` makes a P-256
@@ -54,8 +57,9 @@
   that order. The revocation is recorded first (`revoked`: a hash of the token and the wipe flag),
   synced to the disk; while that fails it is held in memory and every `load` tries again.
   No new link replaces a session while such a revocation may be about it (`SessionStore.unfinished`).
-  A link made with a code replaces only the session it began with and takes an earlier sign-in's
-  vault identity away before it is stored (`SessionStore.linked`, as `signedIn` does for a sign-in).
+  A link made with a code replaces only the session it began with, not one that ended meanwhile, and takes an earlier
+  sign-in's vault identity and waiting sign-in away before it is stored (`SessionStore.linked`). Its signing key is made
+  through `keyForCode`: until `codeDone` only a wipe deletes it. Every other left signing key goes with the next link or the end of this one.
   Until all of it is carried out, also while the session can't be read, `load` gives no session and
   goes on with it, and the app says that the clean-up isn't finished (`Ending`), never "unlinked".
   KyDrive's own `403` with the JSON `code` `org_not_active` (`Verdict.INACTIVE`) pauses access too and

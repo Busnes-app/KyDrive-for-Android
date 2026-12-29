@@ -103,12 +103,12 @@ class OpenProvider : ContentProvider() {
         }
 
         /**
-         * Whether files may be read at all: the app is unlocked and no outage has reached its limit.
+         * Whether files may be read at all: the app is unlocked, and neither an outage nor the sign-in has reached its limit.
          * Asked at every lookup and read, so bytes already fetched end with the 24 hours too.
          */
         private fun open(context: Context): Boolean {
             if (Lock.app.isLocked()) return false
-            return !outageClock(context).overdue().also { if (it) forget() }
+            return !(outageClock(context).overdue() || signInOver(context)).also { if (it) forget() }
         }
 
         /** Unlink, revoke and pause: no granted URI opens again, and open ones stop reading. */

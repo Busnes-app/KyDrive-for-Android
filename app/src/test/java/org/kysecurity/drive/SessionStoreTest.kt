@@ -14,6 +14,7 @@ import org.junit.rules.TemporaryFolder
 import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.LocalError
 import org.kysecurity.drive.core.Marks
+import org.kysecurity.drive.core.PhoneTime
 import org.kysecurity.drive.core.UnkeptMark
 import java.io.File
 import java.io.IOException
@@ -50,6 +51,7 @@ class SessionStoreTest {
         SessionStore.unkept.clear()
         SessionStore.begun = false
         SessionStore.unrecorded = null
+        SessionStore.redeeming.clear()
     }
 
     private fun assertNothingDeleted() {
@@ -182,20 +184,102 @@ class SessionStoreTest {
         keys.failDelete += "identity"
         assertThrows(IOException::class.java) { store.linked(signedIn.token, byCode) }
         assertEquals("the last link stays while its identity does", signedIn, store.load())
+        keys.failDelete += "signin"
+        assertThrows(IOException::class.java) { store.linked(signedIn.token, byCode) }
+        assertEquals("nor while a waiting sign-in does", signedIn, store.load())
+        keys.failDelete += b // tried again when this link ends, or at the next one
         store.linked(signedIn.token, byCode)
         assertEquals(byCode, store.load())
+        assertTrue(b in keys.held)
+        store.linked(byCode.token, byCode)
         nothingLeft()
 
-        // Whatever came to be there all the same ends with the link; a key just made for a new code stays.
+        // Whatever came to be there all the same ends with the link; the key of a code being redeemed stays.
         for (wipe in listOf(false, true)) {
             signIn()
             store.save(byCode, linking = true)
             keys.delete(a)
-            keys.create("${DeviceSigningKey.PREFIX}new")
+            forCode("new")
             assertEquals(Ending.DONE, store.revoke("kyd_2", wipe))
             nothingLeft()
             assertEquals(!wipe, "${DeviceSigningKey.PREFIX}new" in keys.held)
         }
+    }
+
+    /** Makes a signing key for a code, and returns its alias. */
+    private fun forCode(name: String) = store.keyForCode { (DeviceSigningKey.PREFIX + name).also { keys.create(it) } }
+
+    @Test
+    fun aCodesKeyOutlivesTheEndOfASignInMeanwhile() {
+        val signedIn = session.copy(token = "kyd_ro.1", keyAlias = "${DeviceSigningKey.PREFIX}a", org = "o1", deviceId = "d1")
+        keys.create(signedIn.keyAlias)
+        store.signedIn("kyd_1", signedIn)
+        val made = forCode("code")
+        val left = "${DeviceSigningKey.PREFIX}left".also { keys.create(it) }
+        store.saveIdentity(signedIn.token, "identity".toByteArray()) // a step of a sign-in cleans up too
+        assertTrue(made in keys.held && left !in keys.held)
+        assertEquals(Ending.DONE, store.revoke(signedIn.token, wipe = false))
+        assertTrue(made in keys.held && signedIn.keyAlias !in keys.held)
+
+        // The link the code was to replace has ended, and stays so.
+        val byCode = session.copy(token = "kyd_2", keyAlias = made)
+        assertThrows(LinkChanged::class.java) { store.linked(signedIn.token, byCode) }
+        assertNull(store.load())
+        assertTrue(made in keys.held)
+
+        // Given up without its key being deleted: the next link takes it away.
+        store.codeDone(made)
+        store.linked(null, byCode.copy(keyAlias = "signing-2"))
+        assertFalse(made in keys.held)
+    }
+
+    @Test
+    fun aLinkThatEndsDuringARedemptionIsNotReplaced() {
+        val byCode = session.copy(token = "kyd_2", keyAlias = "signing-2")
+        assertEquals(Ending.DONE, store.revoke("kyd_1", wipe = false))
+        assertThrows(LinkChanged::class.java) { store.linked("kyd_1", byCode) }
+        assertNull(store.load())
+        store.linked(null, byCode)
+        assertEquals(byCode, store.load())
+    }
+
+    @Test
+    fun aSignInCountsFromItsStartUntilTheServerConfirmsItAfterARestart() {
+        val began = PhoneTime(5_000, 7)
+        fun at(hours: Long, boot: Int = 7) = PhoneTime(began.elapsedMs + hours * 3_600_000, boot)
+        val s = session.copy(token = "kyd_ro.1", org = "o1", deviceId = "d1", signInAt = began)
+        store.save(s, linking = true)
+        SessionStore.cached = null
+        assertEquals("kept with the session", s, store.load())
+        assertFalse(s.signInOver(at(0)) || s.signInOver(at(23)))
+        assertTrue(s.signInOver(at(24)))
+        assertTrue("a restart counts as reaching it", s.signInOver(at(1, boot = 8)))
+        assertTrue("so does an earlier moment", s.signInOver(PhoneTime(1, 7)))
+        assertFalse("a link made with a code has no such limit", session.signInOver(at(24)))
+
+        // Within one start the server's word makes it no longer.
+        assertTrue(store.signInConfirmed(s.token, at(23)))
+        assertFalse(store.signInConfirmed(s.token, at(24)))
+        assertEquals(began, store.load()?.signInAt)
+
+        // After a restart it counts from the moment the server was asked.
+        assertTrue(store.signInConfirmed(s.token, at(1, boot = 8)))
+        SessionStore.cached = null
+        val confirmed = checkNotNull(store.load())
+        assertEquals(s.copy(signInAt = at(1, boot = 8)), confirmed)
+        assertFalse(confirmed.signInOver(at(24, boot = 8)))
+        assertTrue(confirmed.signInOver(at(25, boot = 8)))
+
+        // Without a known start it is over until then.
+        store.save(s.copy(signInAt = null))
+        assertTrue(store.load()!!.signInOver(at(0)))
+        assertTrue(store.signInConfirmed(s.token, at(0)))
+        assertFalse(store.load()!!.signInOver(at(1)))
+
+        // A late answer about an earlier link changes nothing, and none of this deletes anything.
+        assertThrows(IOException::class.java) { store.signInConfirmed("kyd_ro.0", at(0, boot = 9)) }
+        assertEquals(at(0), store.load()?.signInAt)
+        assertNothingDeleted()
     }
 
     @Test

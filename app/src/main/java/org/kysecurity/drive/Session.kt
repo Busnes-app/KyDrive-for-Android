@@ -8,6 +8,7 @@ import org.json.JSONObject
 import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.Drive
 import org.kysecurity.drive.core.Marks
+import org.kysecurity.drive.core.PhoneTime
 import org.kysecurity.drive.core.PinStore
 import org.kysecurity.drive.core.TlsPin
 import org.kysecurity.drive.core.UnkeptMark
@@ -32,10 +33,17 @@ import javax.crypto.SecretKey
  * (null for a phone linked before pinning: its next 2xx answer pins the leaf it came over).
  * [marks]: this phone keeps a list of what is encrypted ([SessionStore.marks]).
  * [org] and [deviceId] belong to a link made by signing in ([SignInFlow]) and are empty for a scanned one.
+ * [signInAt]: when that was, or when the server first confirmed it since the phone last started ([SessionStore.signInConfirmed]).
  */
-data class Session(val origin: String, val token: String, val userId: String, val user: String, val device: String, val keyAlias: String = "", val pin: TlsPin? = null, val marks: Boolean = false, val org: String = "", val deviceId: String = "") {
+data class Session(val origin: String, val token: String, val userId: String, val user: String, val device: String, val keyAlias: String = "", val pin: TlsPin? = null, val marks: Boolean = false, val org: String = "", val deviceId: String = "", val signInAt: PhoneTime? = null) {
     /** Made by signing in with an account. Such a link only reads, and needs a new sign-in about once a day. */
     val signedIn: Boolean get() = deviceId.isNotEmpty()
+
+    /**
+     * Whether this phone's own clock says that the sign-in's time is up. So also after a restart, or with
+     * no known start, until the server confirms the sign-in. Pauses access and deletes nothing.
+     */
+    fun signInOver(now: PhoneTime): Boolean = signedIn && signInAt?.within(SIGN_IN_MS, now) != true
 
     val host: String get() = origin.removePrefix("https://")
 
@@ -45,6 +53,9 @@ data class Session(val origin: String, val token: String, val userId: String, va
     /** The only way the app builds a [Drive]: with what this phone has seen as encrypted. */
     fun drive(context: Context) = Drive(api(context), SessionStore(context).marks(this))
 }
+
+/** How long a sign-in with an account lasts at most. The server's limit is the same. */
+internal const val SIGN_IN_MS = 24 * 60 * 60 * 1000L
 
 /**
  * Every server of the hosted service, staging too, stores only encrypted files, whatever it answers.
@@ -188,7 +199,7 @@ class SessionStore internal constructor(
         runCatching {
             val json = JSONObject(unseal(checkNotNull(keys.get(ALIAS)), file.readBytes()).toString(Charsets.UTF_8))
             val pin = json.optString("pin").takeIf { it.isNotEmpty() }?.let { TlsPin(it, json.optString("identity_key").ifEmpty { null }, json.optLong("pin_issued_at")) }
-            Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin, json.optBoolean("marks"), json.optString("org"), json.optString("device_id"))
+            Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin, json.optBoolean("marks"), json.optString("org"), json.optString("device_id"), if (json.has("sign_in_boot")) PhoneTime(json.getLong("sign_in_ms"), json.getInt("sign_in_boot")) else null)
         }.onSuccess { cached = it }.getOrNull()
 
     /** Stores [s]. Only a new link, [linking], may replace a session key the Keystore can no longer use. */
@@ -198,6 +209,7 @@ class SessionStore internal constructor(
         if (if (linking) unfinished else wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
         if (linking) dir.syncDirectory() // the marker of an earlier wipe must not come back after a power cut
         val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias).put("marks", s.marks).put("org", s.org).put("device_id", s.deviceId)
+        s.signInAt?.let { json.put("sign_in_ms", it.elapsedMs).put("sign_in_boot", it.boot) }
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
         val data = json.toString().toByteArray()
         val sealed = try {
@@ -233,34 +245,53 @@ class SessionStore internal constructor(
 
     /**
      * Stores [next], which a code made, in place of the session holding [expected] (null: there was
-     * none). One that a sign-in stored meanwhile is not replaced, and a key that a wipe took makes no
-     * link. What an earlier sign-in left goes first: a link made with a code has no vault identity, and
-     * while the old one can't be deleted nothing is stored.
+     * none that could be read). It lands only while that is still so: one that ended or was replaced
+     * meanwhile stays that way, and a key that a wipe took makes no link. What an earlier sign-in left
+     * goes first: a link made with a code has no vault identity and waits for no sign-in, and while
+     * either can't be deleted nothing is stored. Signing keys go after, tried again by [sweep].
      */
     fun linked(expected: String?, next: Session): Unit = synchronized(LOCK) {
         val old = read()
         if (unfinished) throw UnfinishedWipe()
-        if (old != null && old.token != expected || next.keyAlias !in keys.aliases()) throw LinkChanged()
-        val offered = offeredKey()
+        if (old?.token != expected || next.keyAlias !in keys.aliases()) throw LinkChanged()
         try {
             drop(identity)
+            drop(signIn)
         } catch (e: Exception) {
-            throw IOException("could not delete the last identity", e)
+            throw IOException("could not delete the last sign-in", e)
         }
         save(next, linking = true)
-        runCatching { drop(signIn) }
-        listOfNotNull(offered, old?.keyAlias).filter { it.isNotEmpty() && it != next.keyAlias }.forEach { runCatching { keys.delete(it) } }
+        sweep(next, null)
     }
 
     /**
-     * Deletes what earlier sign-ins of this phone left: every signing key but [s]'s own and the
-     * [offered] one, and without that the finished sign-in too. What fails is tried again by each
-     * later step of a sign-in, and by the end of the link.
+     * Makes the signing key for a code, with [make], which returns its alias. Until [codeDone] only a
+     * [wipe] takes it: the end of another link meanwhile must not leave the new one without its key.
+     */
+    fun keyForCode(make: () -> String): String = synchronized(LOCK) { make().also { redeeming += it } }
+
+    /** The code of [alias] is redeemed or given up. */
+    fun codeDone(alias: String): Unit = synchronized(LOCK) { redeeming -= alias }
+
+    /**
+     * The server confirmed the sign-in of the session holding [token], asked at [asked]. True while its
+     * time isn't up. After a restart it counts from [asked]; within one start nothing makes it longer.
+     */
+    fun signInConfirmed(token: String, asked: PhoneTime): Boolean = synchronized(LOCK) {
+        val s = read()?.takeIf { it.token == token } ?: throw IOException("the session has ended")
+        if (s.signInAt?.boot == asked.boot) return !s.signInOver(asked)
+        onThisPhone { save(s.copy(signInAt = asked)) }
+        true
+    }
+
+    /**
+     * Deletes what earlier links of this phone left: every signing key but [s]'s own, the [offered] one
+     * and those of codes being redeemed, and without [offered] the finished sign-in too. What fails is
+     * tried again by each later step of a sign-in, by the next link and by the end of this one.
      */
     private fun sweep(s: Session, offered: String?) {
-        if (!s.signedIn) return // a link made with a code may be getting its key right now
         if (offered == null) runCatching { drop(signIn) }
-        runCatching { signingKeys() }.getOrDefault(emptyList()).filter { it != s.keyAlias && it != offered }.forEach { runCatching { keys.delete(it) } }
+        runCatching { signingKeys() }.getOrDefault(emptyList()).filter { it != s.keyAlias && it != offered && it !in redeeming }.forEach { runCatching { keys.delete(it) } }
     }
 
     /**
@@ -450,12 +481,10 @@ class SessionStore internal constructor(
         return runCatching {
             // The signing key goes first: without it, a session file that stays can't be used.
             if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
-            // A sign-in's identity and any other signing key it offered go too, also what one before a
-            // link with a code left. Another key may belong to a code that is being redeemed right now.
-            offeredKey()?.let(keys::delete)
+            // A sign-in's identity and every other signing key go too, but not that of a code being redeemed.
             drop(identity)
             drop(signIn)
-            if (s.signedIn) signingKeys().forEach(keys::delete)
+            signingKeys().filter { it !in redeeming }.forEach(keys::delete)
             // The note goes with the session. An empty list says "damaged" to the next link.
             if (s.marks && !encryptedNext.exists()) encrypted.createNewFile()
             check(file.delete()) { "could not delete the session" }
@@ -575,6 +604,9 @@ class SessionStore internal constructor(
 
         /** A confirmed revocation the storage couldn't record yet. */
         @Volatile internal var unrecorded: Revoked? = null
+
+        /** Signing keys made for codes that are being redeemed ([keyForCode]). */
+        internal val redeeming = mutableSetOf<String>()
 
         internal const val ALIAS = "session"
 

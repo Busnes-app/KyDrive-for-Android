@@ -16,6 +16,7 @@ import org.kysecurity.drive.core.Api
 import org.kysecurity.drive.core.ApiError
 import org.kysecurity.drive.core.DeviceKey
 import org.kysecurity.drive.core.NativeAnswers
+import org.kysecurity.drive.core.PhoneTime
 import org.kysecurity.drive.core.SignInFailed
 import org.kysecurity.drive.core.SignInProblem
 import org.kysecurity.drive.core.SoftwareKey
@@ -33,6 +34,7 @@ class SignInFlowTest {
     private val software = mutableMapOf<String, SoftwareKey>()
     private val browser = FakeBrowser()
     private lateinit var store: SessionStore
+    private var time = PhoneTime(1_000, 3)
 
     /** The leaf each connection was held to, before its first answer. */
     private val heldTo = mutableListOf<String?>()
@@ -49,7 +51,7 @@ class SignInFlowTest {
     /** A new one each time, as after the app was stopped behind the browser. */
     private fun flow(): SignInFlow {
         SessionStore.cached = null
-        return SignInFlow(ORIGIN, SignInTrust(ISSUER, "client", "$ORIGIN/auth/android/callback"), browser, store, signing, { "Pixel" }) { token, key, pins ->
+        return SignInFlow(ORIGIN, SignInTrust(ISSUER, "client", "$ORIGIN/auth/android/callback"), browser, store, signing, { "Pixel" }, { time }) { token, key, pins ->
             heldTo += pins.current()?.leaf
             // The leaf a real connection would pin.
             if (pins.current() == null) pins.replace(null, TlsPin.first("leaf", 1))
@@ -92,6 +94,8 @@ class SignInFlowTest {
     fun aFirstSignInStoresTheLinkAndTheIdentity() {
         assertEquals(server.body("start").getString("authorize_url"), flow().start())
         assertNull(store.load())
+        time = PhoneTime(2_000, 3)
+        browser.beforeVerifier = { time = PhoneTime(3_000, 3) }
         assertTrue(flow().finish(LINK))
         val s = checkNotNull(store.load())
         assertTrue(s.signedIn)
@@ -99,6 +103,7 @@ class SignInFlowTest {
         assertEquals(server.body("exchange").getString("token"), s.token)
         assertArrayEquals("identity".toByteArray(), store.identity(s))
         assertNull("the wait is over", store.keptSignIn())
+        assertEquals("counted from before the server was asked", PhoneTime(2_000, 3), s.signInAt)
         assertEquals(setOf(s.keyAlias), signingKeys())
         assertEquals("08173ad9aa651f59462309b295128b800c5d433525d40887b820ab12afa98a25", browser.fingerprint)
         assertEquals(browser.opened, browser.closed)
