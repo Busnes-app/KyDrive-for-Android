@@ -17,6 +17,7 @@ import org.kysecurity.drive.core.Marks
 import org.kysecurity.drive.core.UnkeptMark
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.security.KeyStoreException
 import java.security.UnrecoverableKeyException
 
@@ -47,6 +48,7 @@ class SessionStoreTest {
     fun reset() {
         SessionStore.cached = null
         SessionStore.unkept.clear()
+        SessionStore.begun = false
     }
 
     private fun assertNothingDeleted() {
@@ -209,30 +211,83 @@ class SessionStoreTest {
         assertEquals("seen", floors.load().decodeToString())
     }
 
-    @Test
-    fun aWipeIsNotedBeforeItTouchesTheLinkAndMakesRoomForTheNote() {
-        val dir = sealed.parentFile!!
-        val marker = File(dir, "wiping")
-        // What is there when the app lock is forgotten, the first step that can't be taken back.
-        val seen = mutableListOf<List<Boolean>>()
-        val caches = kept.drop(1).map { it.parentFile!! }
-        fun wipe() = SessionStore(dir, caches, keys, {}, { seen += listOf(marker.exists(), "session" in keys.held && sealed.exists(), kept.drop(1).any { it.exists() }) }).wipe()
-        assertTrue(wipe())
-        assertEquals("the marker is there, the link and the copies still are", listOf(true, true, true), seen.single())
+    /** The app starts again: what only the memory held is gone. */
+    private fun restart() {
+        SessionStore.cached = null
+        SessionStore.begun = false
+    }
 
-        // No marker can be stored: the copies go first, the link after them, and the wipe says it isn't finished.
-        store.save(session, linking = true)
-        kept.drop(1).forEach { it.writeText("x") }
-        assumeTrue(dir.setWritable(false) && !File(dir, "probe").runCatching { createNewFile() }.getOrDefault(false))
+    /** Whether [dir] now refuses new, renamed and deleted files. Not for root. */
+    private fun refuseWrites(dir: File) = dir.setWritable(false) && !File(dir, "probe").runCatching { createNewFile() }.getOrDefault(false)
+
+    @Test
+    fun aWipeIsNotedBeforeItTouchesTheLink() {
+        val dir = sealed.parentFile!!
+        val seen = mutableListOf<Boolean>()
+        val caches = kept.drop(1).map { it.parentFile!! }
+        // The app lock is forgotten first of all that can't be taken back.
+        assertTrue(SessionStore(dir, caches, keys, {}, { seen += File(dir, "wiping").exists() && sealed.exists() && "session" in keys.held && kept.all { it.exists() } }).wipe())
+        assertEquals(listOf(true), seen)
+    }
+
+    @Test
+    fun withoutANoteOnlyTheCopiesGoAndTheWipeIsTriedAgain() {
+        val dir = sealed.parentFile!!
+        assumeTrue(refuseWrites(dir))
         try {
-            assertFalse(wipe())
+            assertFalse(store.wipe())
+            assertEquals("the copies make room", listOf(true, false, false), kept.map { it.exists() })
+            assertEquals("the link and the lock stay whole", setOf("session", "signing-1", "signing-2", "pin-pepper", "biometric"), keys.held.keys)
+            assertTrue(sealed.exists() && forgotten == 0)
+            assertTrue("the wipe looks finished", store.wiping && store.removable)
+            assertNull("the link was given out", store.load())
+            assertThrows(UnfinishedWipe::class.java) { store.save(session, linking = true) }
+            assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe = true))
+            restart()
+            assertEquals("half a link was left", session, store.load())
+            assertFalse(store.wipe())
         } finally {
             dir.setWritable(true)
         }
-        assertEquals("the copies went before the link was touched", listOf(false, true, false), seen.last())
-        assertFalse("session" in keys.held)
-        assertTrue(wipe())
-        assertFalse(sealed.exists() || marker.exists())
+        assertNull(store.load())
+        assertFalse(store.wiping || store.removable)
+        assertEquals(emptySet<String>(), keys.held.keys)
+        assertEquals(1, forgotten)
+    }
+
+    @Test
+    fun theSessionBecomesTheNoteWhenNoFileCanBeMade() {
+        // A link to a missing folder: nothing can be created under the marker's name, a rename replaces it.
+        val marker = File(sealed.parentFile, "wiping")
+        Files.createSymbolicLink(marker.toPath(), File(sealed.parentFile, "gone/x").toPath())
+        keys.failDelete += "biometric"
+        assertFalse(store.wipe())
+        assertTrue(marker.isFile && !sealed.exists())
+        restart()
+        assertNull(store.load())
+        assertFalse(store.wiping)
+        assertEquals(emptySet<String>(), keys.held.keys)
+    }
+
+    @Test
+    fun aRecordThatCannotBeLookedAtStaysAndTheWipeIsNotFinished() {
+        val dir = sealed.parentFile!!
+        val floors = FloorsStore(dir, keys, "org", "ana").apply { save("seen".toByteArray()) }
+        val record = File(dir, floors.name)
+        var hidden = false
+        // Names can be listed, but not what they are, from the moment the wipe is noted.
+        val blind = SessionStore(dir, kept.drop(1).map { it.parentFile!! }, keys, {}, { hidden = dir.setExecutable(false) && !record.exists() })
+        val done = try {
+            blind.wipe()
+        } finally {
+            dir.setExecutable(true)
+        }
+        assumeTrue(hidden)
+        assertFalse(done)
+        assertTrue(store.wiping)
+        assertNull(store.load())
+        assertFalse(store.wiping)
+        assertEquals("seen", floors.load().decodeToString())
     }
 
     @Test

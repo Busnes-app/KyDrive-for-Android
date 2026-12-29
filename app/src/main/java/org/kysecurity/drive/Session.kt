@@ -118,13 +118,13 @@ class SessionStore internal constructor(
     fun load(): Session? = synchronized(LOCK) { read() }
 
     /** Whether a wipe has begun and isn't finished. [load] goes on with it. */
-    val wiping: Boolean get() = marker.exists()
+    val wiping: Boolean get() = begun || marker.exists()
 
     /** Whether a revocation could remove something: a link, also one that can't be read now, or the rest of a [wipe]. */
     val removable: Boolean get() = file.exists() || wiping
 
     private fun read(): Session? {
-        if (marker.exists() && !wipe()) return null
+        if (wiping && !wipe()) return null
         if (!file.exists()) return null
         val s = cached ?: open() ?: return null
         val revoked = pending() ?: return s
@@ -150,6 +150,7 @@ class SessionStore internal constructor(
         // The note that a list exists is never lost to a caller that held the session before it was made.
         val s = session.copy(marks = session.marks || encrypted.exists() || encryptedNext.exists() || cached?.let { it.token == session.token && it.marks } == true)
         if (wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
+        if (linking) dir.syncDirectory() // the marker of an earlier wipe must not come back after a power cut
         val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias).put("marks", s.marks)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
         val data = json.toString().toByteArray()
@@ -266,7 +267,7 @@ class SessionStore internal constructor(
      * no session and tries again.
      */
     fun revoke(token: String, wipe: Boolean): Ending = synchronized(LOCK) {
-        if (marker.exists()) return if (wipe()) Ending.DONE else Ending.UNFINISHED
+        if (wiping) return if (wipe()) Ending.DONE else Ending.UNFINISHED
         if (!file.exists()) return Ending.DONE
         val s = cached ?: open()
         if (s != null && s.token != token) return Ending.OTHER_LINK
@@ -313,47 +314,60 @@ class SessionStore internal constructor(
 
     /**
      * Crypto-shreds everything this app holds: the keys first, which makes the token and anything
-     * else under them unreadable at once, then the files. A marker, on the disk before the link is
-     * touched, makes an interrupted wipe resume on the next [load]. Idempotent; safe when unlinked.
+     * else under them unreadable at once, then the files. Idempotent; safe when unlinked.
+     *
+     * The link, its keys and the app lock are touched only once a marker is on the disk ([mark]), which
+     * makes an interrupted wipe resume on the next [load]. A phone that can't store one keeps them, gives
+     * no session while the app runs and tries again on every [load].
      *
      * Only the safety records stay, files and keys ([FloorsStore.keepsFile], [FloorsStore.keepsKey]).
      *
-     * True once nothing else is left. Otherwise the marker stays: [load] gives no session and goes on
-     * with the wipe, and [save] refuses a new link until it is finished.
+     * True once nothing else is left and the marker is gone for good. Until then [save] refuses a new link.
      */
     fun wipe(): Boolean = synchronized(LOCK) {
+        begun = true
         cached = null
         unkept.clear()
         closeFiles()
-        if (!mark()) {
-            // Most likely the storage is full. The copies of files go first, with the link still whole: an
-            // interruption here leaves a linked phone to erase again, not half an erase that nobody finishes.
-            copies().forEach { it.deleteRecursively() }
-            mark() // if it still can't be stored, erasing what can be erased is better than nothing
-        }
+        if (!mark()) return false
         runCatching(forgetApp)
-        val aliases = { keys.aliases().filterNot(FloorsStore::keepsKey) }
-        runCatching(aliases).getOrDefault(emptyList()).forEach { runCatching { keys.delete(it) } }
-        val held = { copies() + dir.listFiles().orEmpty().filter { it != marker && !FloorsStore.keepsFile(it) } }
-        held().forEach { it.deleteRecursively() }
-        val done = held().isEmpty() && runCatching { aliases().isEmpty() }.getOrDefault(false) &&
-            runCatching { (caches.filter { it.exists() } + dir).forEach { it.syncDirectory() } }.isSuccess
-        if (done) {
-            marker.delete()
-            runCatching { dir.syncDirectory() } // a marker that came back would erase the next link
-        } else {
-            mark()
-        }
-        done && !marker.exists()
+        runCatching(::foreignKeys).getOrDefault(emptyList()).forEach { runCatching { keys.delete(it) } }
+        runCatching(::copies).getOrDefault(emptyList()).forEach { it.deleteRecursively() }
+        // A file whose kind can't be told now may be a safety record: it stays, and the wipe isn't finished.
+        dir.listFiles().orEmpty().filter { runCatching { foreign(it) }.getOrDefault(false) }.forEach { it.deleteRecursively() }
+        val done = runCatching {
+            check(copies().isEmpty() && list(dir).none(::foreign) && foreignKeys().isEmpty())
+            (caches.filter { it.exists() } + dir).forEach { it.syncDirectory() }
+            check(marker.delete())
+            dir.syncDirectory() // a marker that came back would erase the next link
+        }.isSuccess
+        begun = !done
+        done
     }
 
-    private fun copies() = caches.flatMap { it.listFiles().orEmpty().toList() }
+    /**
+     * Notes on the disk that a wipe has begun; false when that can't be done. On full storage the copies
+     * of files go first, to make room, and then the session itself becomes the note: a rename needs none.
+     */
+    private fun mark(): Boolean {
+        fun note(store: () -> Unit) = runCatching {
+            store()
+            dir.syncDirectory()
+            check(marker.exists())
+        }.isSuccess
+        if (note { marker.createNewFile() }) return true
+        runCatching(::copies).getOrDefault(emptyList()).forEach { it.deleteRecursively() }
+        return note { marker.createNewFile() } || note { check(file.renameTo(marker)) }
+    }
 
-    /** Notes on the disk that a wipe has begun. False when that can't be stored. */
-    private fun mark(): Boolean = runCatching {
-        marker.createNewFile()
-        dir.syncDirectory()
-    }.isSuccess && marker.exists()
+    /** What is in [folder]. An error is never taken for an empty folder. */
+    private fun list(folder: File): List<File> = folder.listFiles()?.toList() ?: throw IOException("could not list this app's files")
+
+    private fun copies() = caches.filter { it.exists() }.flatMap(::list)
+
+    private fun foreign(file: File) = file != marker && !FloorsStore.keepsFile(file)
+
+    private fun foreignKeys() = keys.aliases().filterNot(FloorsStore::keepsKey)
 
     internal companion object {
         /** Taken by load, save, wipe, revoke and pin replacement, process-wide. */
@@ -364,6 +378,9 @@ class SessionStore internal constructor(
 
         /** Marks met but not stored yet, as lines of the list. They stop every use of files until they are, or this process ends. */
         internal val unkept = mutableSetOf<String>()
+
+        /** A wipe was asked for and isn't finished, also when the storage couldn't note it. */
+        @Volatile internal var begun = false
 
         internal const val ALIAS = "session"
     }

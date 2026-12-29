@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 
 /**
@@ -18,7 +19,8 @@ import java.security.MessageDigest
 internal class FloorsStore(private val dir: File, private val keys: Keys, org: String, user: String) {
     constructor(context: Context, org: String, user: String) : this(context.noBackupFilesDir, AndroidKeys, org, user)
 
-    private val name = PREFIX + sha256("${org.length}:$org$user")
+    /** The name of the record's file and of its key. */
+    internal val name = PREFIX + sha256("${org.length}:$org$user")
     private val file = File(dir, name)
 
     /** The first record until it is whole. It becomes [file], so while it is there nothing was ever stored. */
@@ -69,8 +71,9 @@ internal class FloorsStore(private val dir: File, private val keys: Keys, org: S
         /** Whether an erase leaves the Keystore key called [alias]. */
         fun keepsKey(alias: String): Boolean = KEY.matches(alias)
 
-        /** Whether an erase leaves [file]: a record or a write of one, never a directory. */
-        fun keepsFile(file: File): Boolean = FILE.matches(file.name) && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+        /** Whether an erase leaves [file]: a record or a write of one, never a directory. Throws when it can't tell. */
+        fun keepsFile(file: File): Boolean = FILE.matches(file.name) &&
+            Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isRegularFile
 
         private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     }

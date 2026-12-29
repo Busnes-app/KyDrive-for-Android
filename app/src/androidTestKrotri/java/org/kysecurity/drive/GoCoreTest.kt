@@ -33,12 +33,12 @@ class GoCoreTest {
 
     private fun record(user: String) = """{"version":1,"org":"org-test","user":"$user","values":{}}""".toByteArray()
 
-    /** Everything the safety records left; only a test may delete them. */
+    /** This test's own record and key, no other account's; only a test may delete one. */
     @Before
     @After
-    fun forgetTheRecords() {
-        app.noBackupFilesDir.listFiles().orEmpty().filter(FloorsStore::keepsFile).forEach { it.delete() }
-        AndroidKeys.aliases().filter(FloorsStore::keepsKey).forEach(AndroidKeys::delete)
+    fun forgetTheRecord() {
+        for (end in listOf("", ".first", ".tmp")) File(app.noBackupFilesDir, floors.name + end).delete()
+        if (floors.name in AndroidKeys.aliases()) AndroidKeys.delete(floors.name)
     }
 
     @Test
@@ -72,7 +72,7 @@ class GoCoreTest {
         }
         assertThrows(Exception::class.java) { Vaultmobile.openAccount(identity, unreadable) }
         floors.save(record("user-test"))
-        app.noBackupFilesDir.listFiles().orEmpty().single(FloorsStore::keepsFile).delete()
+        assertTrue(File(app.noBackupFilesDir, floors.name).delete())
         assertThrows(Exception::class.java) { Vaultmobile.openAccount(identity, GoFloors(floors)) }
     }
 

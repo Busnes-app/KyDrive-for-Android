@@ -152,5 +152,6 @@ class FloorsStoreTest {
         val folder = "floors-" + "b2".repeat(32)
         assertTrue(File(dir, folder).mkdir())
         assertFalse("a directory is no record", FloorsStore.keepsFile(File(dir, folder)))
+        assertThrows("a file whose kind can't be told", IOException::class.java) { FloorsStore.keepsFile(File(dir, "floors-" + "c3".repeat(32))) }
     }
 }
