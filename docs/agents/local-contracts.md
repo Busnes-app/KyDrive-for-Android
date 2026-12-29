@@ -130,7 +130,7 @@
   open and a restored copy ask before anything shows. A refusal is checked again on every load and never replaced by a failed request.
 - `LastCheck` holds the newest result of a personal check. `Vaults.open` uses a screen's workspace only while that result is good,
   and checks again otherwise. A question or a refusal, found by any later check, ends every file and save from an earlier one.
-  Trouble ends nothing. While a check runs, every read and save waits for it (`stands`; never on the main thread or inside a check).
+  Trouble ends nothing. What it ends for other apps is closed too (`OpenProvider.forget`). While a check runs, every read and save waits for it (`stands`; never on the main thread or inside a check).
   When checks overlap, the newest one that said something counts. A second question (`sure`) closes with the panel it is about. `KeptScreen` is only what the screen draws, and is dropped when `Vaults.stands` says so.
 - A signed-in phone reads only its own workspace: no plain route, no change, no list of what others share.
 - An encrypted file given to another app is closed when it is the oldest of more than four that nobody reads
@@ -138,7 +138,7 @@
   They are closed on their own thread, because closing waits for a running read.
 - Cancelling a download is no failure: it never goes through `failure`, which would start an outage.
 - `screenshot_vault` (builds with `ALLOW_SCREENSHOTS` only) draws made-up results of `SampleVault.kt`; it can open nothing.
-- Requests for encrypted workspaces have a limit for the whole answer (`Deadline`), not only for a silence.
+- Requests for encrypted workspaces have a limit for the whole answer (`Deadline`), not only for a silence. So does every request a personal check makes, because reads wait for it, and the fetch of a new TLS pin.
 - `FloorsStore.phoneId` is this phone's lasting place in the account's record of its devices. It stays with the
   safety record, so signing in again does not use up another place.
 - A save downloads and checks the file in an unnamed temporary file first, and only then replaces

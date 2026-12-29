@@ -14,9 +14,9 @@ internal class NotShown(@param:StringRes val text: Int) : VaultError("the worksp
  * What the newest check of the account's own workspace found. A file is opened or saved only from a check that
  * is still good, however old the screen is that names it. Once a check asks or refuses, nothing from an
  * earlier one is read any more. Trouble says nothing: files being read go on, new ones need a new check.
- * While a check runs, reads wait for what it finds.
+ * While a check runs, reads wait for what it finds. [ended] is called, outside any lock, when one asked or refused.
  */
-internal class LastCheck {
+internal class LastCheck(private val ended: () -> Unit = {}) {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
 
@@ -38,7 +38,7 @@ internal class LastCheck {
         }
         try {
             val screen = check()
-            lock.withLock { found(mine, screen, at) }
+            if (lock.withLock { found(mine, screen, at) }) ended()
             return screen
         } finally {
             lock.withLock {
@@ -48,13 +48,15 @@ internal class LastCheck {
         }
     }
 
-    private fun found(mine: Int, screen: VaultScreen, at: PhoneTime) {
-        if (mine <= settled || (screen as? VaultScreen.Panel)?.kind == VaultScreen.Kind.TROUBLE) return
+    /** Whether this result ends what was read from an earlier one. */
+    private fun found(mine: Int, screen: VaultScreen, at: PhoneTime): Boolean {
+        if (mine <= settled || (screen as? VaultScreen.Panel)?.kind == VaultScreen.Kind.TROUBLE) return false
         settled = mine
         when (screen) {
             is VaultScreen.Files -> if (mine == started) shown = screen.vault to at
             is VaultScreen.Panel -> stop()
         }
+        return screen is VaultScreen.Panel
     }
 
     /** Whether [vault] is the newest result, and still good at [now]. */
@@ -74,10 +76,18 @@ internal class LastCheck {
         stopped++
     }
 
-    /** Waits for the checks that run, then throws if any since [before] asked or refused. Never called inside a check. */
-    private fun requireSince(before: Int) = lock.withLock {
-        while (running.any { it > settled }) changed.awaitUninterruptibly()
-        if (stopped != before) throw NotShown(R.string.vault_not_shown)
+    /** Whether what was opened now still stands later. */
+    inner class Stands : () -> Unit {
+        private val before = lock.withLock { stopped }
+
+        /** Whether a check asked or refused since, or the link ended. Never waits for a check. */
+        val over: Boolean get() = lock.withLock { stopped != before }
+
+        /** Waits for the checks that run, unless it is over anyway; throws once it is. Never called inside a check. */
+        override fun invoke(): Unit = lock.withLock {
+            while (!over && running.any { it > settled }) changed.awaitUninterruptibly()
+            if (over) throw NotShown(R.string.vault_not_shown)
+        }
     }
 
     /**
@@ -85,9 +95,8 @@ internal class LastCheck {
      * good at [now], else those of a new check by [again]. [open] also gets what throws once a later check
      * asked or refused, and waits for one that runs; it is called here once more, and closes nothing itself.
      */
-    fun <T : AutoCloseable> open(vault: CheckedVault, item: VaultItem, now: PhoneTime, again: () -> VaultScreen, open: (CheckedVault, VaultItem, stands: () -> Unit) -> T): T {
-        val before = lock.withLock { stopped }
-        val stands = { requireSince(before) }
+    fun <T : AutoCloseable> open(vault: CheckedVault, item: VaultItem, now: PhoneTime, again: () -> VaultScreen, open: (CheckedVault, VaultItem, stands: Stands) -> T): T {
+        val stands = Stands()
         val from = if (good(vault, now)) vault else (again() as? VaultScreen.Files)?.vault ?: throw NotShown(R.string.vault_not_shown)
         val entry = from.list(item.parent).find { it.id == item.id && it.live && !it.folder && it.size != null } ?: throw NotShown(R.string.error_gone)
         val opened = open(from, entry, stands)

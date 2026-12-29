@@ -27,7 +27,7 @@ class LastCheckTest {
         override fun open(file: String, number: Long, manifest: ByteArray, path: String): PlainFile = error("not opened here")
     }
 
-    private class Opened(val from: CheckedVault, val item: VaultItem, val stands: () -> Unit) : AutoCloseable {
+    private class Opened(val from: CheckedVault, val item: VaultItem, val stands: LastCheck.Stands) : AutoCloseable {
         var closed = 0
         override fun close() { closed++ }
     }
@@ -37,7 +37,8 @@ class LastCheckTest {
 
     private val item = VaultItem("f1", folder = false, parent = "d1", live = true, latest = 3, size = 9, name = "a.txt")
     private val vault = Vault(item)
-    private val last = LastCheck()
+    private var ends = 0
+    private val last = LastCheck { ends++ }
     private val at = PhoneTime(1_000, 7)
     private val refused = vaultScreen("v1", VaultOutcome.parse("""{"code":"forked"}""".toByteArray()), null, "ana")
 
@@ -162,6 +163,35 @@ class LastCheckTest {
             assertTrue("while the check still runs", ended is NotShown)
             Files(vault, null)
         }
+    }
+
+    @Test
+    fun aReadThatIsOverWaitsForNoOtherCheck() {
+        shows(vault)
+        val file = open()
+        assertFalse(file.stands.over)
+        last.end()
+        assertTrue(file.stands.over)
+        last.check(at) { // the next link's
+            assertThrows(NotShown::class.java) { file.stands() }
+            Files(vault, null)
+        }
+        assertTrue(file.stands.over)
+    }
+
+    @Test
+    fun onlyAQuestionOrARefusalEndsWhatOtherAppsWereGiven() {
+        shows(vault)
+        last.check(at) { trouble(R.string.vault_busy) }
+        last.check(at) {
+            shows(vault)
+            refused // overtaken
+        }
+        assertEquals(0, ends)
+        last.check(at) { refused }
+        assertEquals(1, ends)
+        last.check(at) { notOpened }
+        assertEquals(2, ends)
     }
 
     @Test

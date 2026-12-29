@@ -125,13 +125,10 @@ class Api(
         call(method, path, "application/json", json.toString().toByteArray())
 
     /** A route that answers a JSON array. */
-    internal fun array(method: String, path: String): JSONArray = open(method, path).answer {
-        try {
-            JSONArray(it)
-        } catch (e: JSONException) {
-            throw IOException("KyDrive sent malformed JSON", e)
-        }
-    }
+    internal fun array(method: String, path: String): JSONArray = open(method, path).answer { parseArray(it) }
+
+    /** A small answer that others may be waiting for: all of it within [ms]. */
+    internal fun <T> soon(path: String, ms: Long, read: (String) -> T): T = Deadline(ms).use { open("GET", path, deadline = it).answer(it::check, read) }
 
     /** One upload chunk: [len] bytes of [buf] from [off], at [range] ("bytes a-b/total"). */
     internal fun put(path: String, range: String, buf: ByteArray, off: Int, len: Int) {
@@ -160,7 +157,7 @@ class Api(
         val conn = try {
             send(method, path, headers, body, off, len, pin?.leaf, credentials = true, deadline)
         } catch (e: IOException) {
-            if (pin == null || !e.isPinMismatch() || !roll(pin, deadline)) throw e
+            if (pin == null || !e.isPinMismatch() || !roll(pin)) throw e
             // The one retry: a server flapping between leaves fails here instead of rolling again.
             send(method, path, headers, body, off, len, pins.current()?.leaf ?: throw e, credentials = true, deadline)
         }
@@ -185,11 +182,11 @@ class Api(
     /**
      * After [failed] met another leaf: one credential-free fetch of the signed pin over platform
      * trust and the certificate floor. True when the stored pin moved (here or by a concurrent call) and the request is
-     * worth one retry. Serialized so one renewal costs one fetch.
+     * worth one retry. Serialized so one renewal costs one fetch, which has its own limit: others wait for it.
      */
-    private fun roll(failed: TlsPin, deadline: Deadline?): Boolean = synchronized(ROLL) { rollLocked(failed, deadline) }
+    private fun roll(failed: TlsPin): Boolean = synchronized(ROLL) { Deadline(SOON_MS).use { rollLocked(failed, it) } }
 
-    private fun rollLocked(failed: TlsPin, deadline: Deadline?): Boolean {
+    private fun rollLocked(failed: TlsPin, deadline: Deadline): Boolean {
         val stored = pins.current() ?: return false
         if (stored != failed) return stored.leaf != failed.leaf
         if (stored.identityKey == null) return false
@@ -242,17 +239,20 @@ class Api(
         }
     }
 
-    /** Reads a 2xx body as text, or throws [ApiError]; always disconnects. */
-    internal fun <T> HttpURLConnection.answer(read: (String) -> T): T = try {
+    /** Reads a 2xx body as text, asking [check] after every read, or throws [ApiError]; always disconnects. */
+    internal fun <T> HttpURLConnection.answer(check: () -> Unit = {}, read: (String) -> T): T = try {
         val status = responseCode
         if (status !in 200..299) throw error(this)
-        read(inputStream.use { it.readBounded(MAX_JSON, ::AnswerTooLarge) })
+        read(inputStream.use { it.bytes(MAX_JSON, ::AnswerTooLarge, check).toString(Charsets.UTF_8) })
     } finally {
         disconnect()
     }
 
     companion object {
-        private const val MAX_JSON = 8 shl 20
+        private const val MAX_JSON = 8L shl 20
+
+        /** For an answer that is small however much the account holds. */
+        internal const val SOON_MS = 60_000L
 
         /** As long as the Go library gives a whole check, so that this ends no answer it still waits for. */
         private const val ANSWER_MS = 15 * 60 * 1000L
@@ -273,6 +273,12 @@ class Api(
 
         internal fun parse(text: String): JSONObject = try {
             JSONObject(text)
+        } catch (e: JSONException) {
+            throw IOException("KyDrive sent malformed JSON", e)
+        }
+
+        internal fun parseArray(text: String): JSONArray = try {
+            JSONArray(text)
         } catch (e: JSONException) {
             throw IOException("KyDrive sent malformed JSON", e)
         }

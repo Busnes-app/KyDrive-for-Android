@@ -23,6 +23,7 @@ import java.io.FileNotFoundException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Hands a file to the app the user opens it in, without a readable copy on disk. Reads of a plain file go to
@@ -131,7 +132,8 @@ class OpenProvider : ContentProvider() {
         private val recent = RecentFiles(max = 4, Executors.newSingleThreadExecutor { Thread(it, "close-files").apply { isDaemon = true } })
 
         // Bumped by forget(): readers opened under an older generation return nothing more.
-        @Volatile private var generation = 0
+        private val forgotten = AtomicInteger()
+        private val generation get() = forgotten.get()
         private val handler by lazy { Handler(HandlerThread("open-files").apply { start() }.looper) }
 
         fun uri(context: Context, session: Session, file: FileItem): Uri = uri(context, UUID.randomUUID().toString(), Streamed(session, file))
@@ -145,7 +147,7 @@ class OpenProvider : ContentProvider() {
                     opened.remove(id)
                     file.plain.close()
                 }
-                if (generation != sealed.generation) drop(it) // forgotten in between
+                if (generation != sealed.generation || file.over) drop(it) // forgotten in between, or just before
             }
         }
 
@@ -170,9 +172,9 @@ class OpenProvider : ContentProvider() {
             return !(outageClock(context).overdue() || signInOver(context)).also { if (it) forget() }
         }
 
-        /** Unlink, revoke, pause and lock: no granted URI opens again, open ones stop reading, and encrypted copies go. */
+        /** Unlink, revoke, pause, lock, and a check that asks or refuses: no granted URI opens again, open ones stop reading, and encrypted copies go. */
         fun forget() {
-            generation++
+            forgotten.incrementAndGet()
             opened.clear()
             recent.clear()
         }

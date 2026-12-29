@@ -58,7 +58,10 @@ internal class VaultHolder {
 }
 
 /** A checked file and the server's word that this phone may read it. */
-internal class OpenVaultFile(val plain: PlainFile, private val access: VaultAccess, private val stands: () -> Unit) : AutoCloseable by plain {
+internal class OpenVaultFile(val plain: PlainFile, private val access: VaultAccess, private val newest: LastCheck.Stands, private val stands: () -> Unit) : AutoCloseable by plain {
+    /** Whether a check ended it for good. Asks nobody and doesn't wait. */
+    val over: Boolean get() = newest.over
+
     /** Throws unless one more piece may be read now, after any check that runs: none refused since, the same link, a sign-in in time, and access confirmed lately. */
     fun allowed() {
         stands()
@@ -69,7 +72,7 @@ internal class OpenVaultFile(val plain: PlainFile, private val access: VaultAcce
 /** The encrypted workspaces of a phone that is signed in with an account. Blocking, off the main thread. */
 internal object Vaults {
     private val holder = VaultHolder()
-    private val last = LastCheck()
+    private val last = LastCheck(ended = OpenProvider::forget)
 
     /** Called when a link ends, is replaced or is wiped. The app's own lock doesn't: it must not stop a save. */
     fun close() {
@@ -137,7 +140,7 @@ internal object Vaults {
         }
     }
 
-    private fun download(app: Context, session: Session, vault: CheckedVault, file: String, number: Long, size: Long, stands: () -> Unit, progress: (Int) -> Unit): OpenVaultFile {
+    private fun download(app: Context, session: Session, vault: CheckedVault, file: String, number: Long, size: Long, stands: LastCheck.Stands, progress: (Int) -> Unit): OpenVaultFile {
         val api = session.api(app)
         val temp = onThisPhone {
             if (app.cacheDir.usableSpace < sealedSize(size) + SPARE) throw IOException("not enough free space")
@@ -159,7 +162,7 @@ internal object Vaults {
                 throw e
             }
         }
-        return OpenVaultFile(plain, access) {
+        return OpenVaultFile(plain, access, stands) {
             stands()
             val now = SessionStore(app).load()
             if (now?.token != session.token || now.signInOver(phoneTime(app))) throw VaultError("the sign-in has ended") // no outage

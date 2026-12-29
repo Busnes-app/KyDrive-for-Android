@@ -109,7 +109,7 @@ fun Api.exchange(origin: String, code: SignInCode, next: DeviceKey, renews: Rene
 fun Api.binding(): ByteArray = open("POST", "$NATIVE/binding", body = ByteArray(0)).answer { it.toByteArray() }
 
 /** Only an account answer for this link counts; a sign-in that ran out throws. */
-fun Api.vaultAccount(): VaultAccount = call("GET", VAULT_ACCOUNT).let {
+fun Api.vaultAccount(ms: Long = Api.SOON_MS): VaultAccount = soon(VAULT_ACCOUNT, ms) { Api.parse(it) }.let {
     VaultAccount(
         it.need("user_id"), it.need("org_id"), it.need("identity_origin"),
         it.optString("witness_key"), it.optString("seen_witness_key"), it.optString("deployment"), it.optJSONArray("notice_keys").strings(),

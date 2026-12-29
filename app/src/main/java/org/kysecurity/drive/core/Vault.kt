@@ -150,14 +150,14 @@ private val vaultHeaders = mapOf(FORMAT to "2")
  * The vault the server names for the account's own workspace, or null when it names none. It is only the
  * server's word: `Vaults` compares it with the one this phone knows.
  */
-internal fun Api.personalVault(): String? {
-    val all = array("GET", "/api/drive/workspaces")
+internal fun Api.personalVault(ms: Long = Api.SOON_MS): String? {
+    val all = soon("/api/drive/workspaces", ms) { Api.parseArray(it) }
     val own = (0 until all.length()).map(all::getJSONObject).firstOrNull { it.getString("kind") == "personal" }
     return if (own == null || own.isNull("vault")) null else own.getString("vault").ifEmpty { null }
 }
 
 /** Asks whether this phone may still read [vault]. Returns only for the server's yes. */
-internal fun Api.vaultAccess(vault: String, ms: Long = 60_000): Unit = Deadline(ms).use {
+internal fun Api.vaultAccess(vault: String, ms: Long = Api.SOON_MS): Unit = Deadline(ms).use {
     val conn = open("GET", "/api/vaults/${Api.enc(vault)}/notices", vaultHeaders, deadline = it)
     try {
         if (conn.responseCode != 200) throw Api.error(conn)

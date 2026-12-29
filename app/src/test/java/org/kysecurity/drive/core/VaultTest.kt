@@ -263,6 +263,13 @@ class VaultTest {
             }
         }
         dripping(null) { slow -> assertThrows(IOException::class.java) { slow.vaultAccess("v", ms = 300) } }
+        for (head in listOf(null, body)) {
+            dripping(head) { slow ->
+                for (ask in listOf({ slow.vaultAccount(ms = 300) }, { slow.personalVault(ms = 300) })) {
+                    assertEquals("$head", Verdict.OUTAGE, slow.judge(assertThrows(IOException::class.java) { ask() }))
+                }
+            }
+        }
         assertEquals("a gigabyte may take over a day at 8 KB a second", 120_000 + 125_000_000L, downloadMs(1_000_000_000))
     }
 
