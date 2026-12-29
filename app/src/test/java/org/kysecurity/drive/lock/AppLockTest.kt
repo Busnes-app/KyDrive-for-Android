@@ -137,6 +137,19 @@ class AppLockTest {
     }
 
     @Test
+    fun anEraseThatCannotStartLeavesTheDelay() {
+        val stuck = AppLock(state, pepper, { now }, { wiped++ })
+        stuck.setPin(good, stuck.entered())
+        state.wipeAfter = 10
+        repeat(10) {
+            now += 3_600_000
+            stuck.attempt(bad, stuck.entered())
+        }
+        assertEquals(1, wiped)
+        assertTrue(stuck.attempt(good, stuck.entered()) is Attempt.Rejected)
+    }
+
+    @Test
     fun eraseOffNeverWipes() {
         lock.setPin(good, lock.entered())
         state.wipeAfter = null

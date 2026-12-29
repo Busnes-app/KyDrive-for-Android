@@ -9,6 +9,9 @@
   stays as it is. The phone remembers what it has seen as encrypted until it is erased or unlinked in Settings.
   Readable workspaces work as before; the app asks the server two short questions more before it
   opens a folder or changes something.
+- Krotri Drive now contains the library that opens encrypted workspaces, built from source. Nothing in the
+  app uses it yet. The app is about 6 MB larger, and its release builds run on 64-bit ARM phones only.
+  KyDrive on F-Droid is unchanged.
 - When the phone's clock is wrong, the app says so instead of "Signed out". A refused upload says
   whether the workspace is full or the file is too large, when the server names the reason. A part of
   an upload that took too long is sent again. A list too long for the app no longer looks like a lost connection.
@@ -29,6 +32,7 @@
   says so instead of reporting it as done. Files open in other apps close after 24 hours without an
   answer, also when nothing is requested. The 24 hours run on the phone's own running time: changing
   its date or time makes no difference, and after a restart during an outage the server is asked first.
+- An erase also resets the display settings, and counts as done only when the PIN is really gone.
 - Saving over an existing file no longer empties or deletes it when the server refuses the download.
   A saved file whose size does not match the download is reported as possibly incomplete.
 

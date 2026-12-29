@@ -17,44 +17,16 @@ import org.kysecurity.drive.core.Marks
 import org.kysecurity.drive.core.UnkeptMark
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.security.KeyStoreException
 import java.security.UnrecoverableKeyException
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 
 /** What each way of ending a link deletes, on real files and stand-in Keystore entries. */
 class SessionStoreTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private class FakeKeys : Keys {
-        val held = mutableMapOf<String, SecretKey?>("signing-1" to null, "signing-2" to null, "pin-pepper" to null, "biometric" to null)
-        var busy = false
-        var unusable = false
-
-        /** The Keystore doesn't even say which keys it has. */
-        var silent = false
-
-        /** Aliases whose next delete throws once, as a transient Keystore fault would. */
-        val failDelete = mutableSetOf<String>()
-
-        override fun get(): SecretKey? = when {
-            busy -> throw KeyStoreException("busy")
-            unusable -> throw UnrecoverableKeyException("unusable")
-            else -> held["session"]
-        }
-        override fun create(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also {
-            held["session"] = it
-            unusable = false
-        }
-        override fun aliases() = if (silent) throw KeyStoreException("silent") else held.keys.toList()
-        override fun delete(alias: String) {
-            if (failDelete.remove(alias)) throw KeyStoreException("cannot delete $alias")
-            held.remove(alias)
-        }
-    }
-
-    private val keys = FakeKeys()
+    private val keys = FakeKeys("signing-1", "signing-2", "pin-pepper", "biometric")
     private val session = Session("https://drive.example", "kyd_1", "u1", "ana", "Pixel", "signing-1")
     private lateinit var store: SessionStore
     private lateinit var kept: List<File>
@@ -76,6 +48,7 @@ class SessionStoreTest {
     fun reset() {
         SessionStore.cached = null
         SessionStore.unkept.clear()
+        SessionStore.begun = false
     }
 
     private fun assertNothingDeleted() {
@@ -213,6 +186,144 @@ class SessionStoreTest {
         assertEquals(emptySet<String>(), keys.held.keys)
         assertFalse(sealed.exists() || kept.any { it.exists() })
         assertEquals(1 to 1, closed to forgotten)
+    }
+
+    @Test
+    fun everyEraseLeavesTheSafetyRecordsAndCountsAsFinished() {
+        val dir = sealed.parentFile!!
+        val floors = FloorsStore(dir, keys, "org", "ana").apply { save("seen".toByteArray()) }
+        val name = keys.floors().single()
+        val folder = File(dir, "floors-" + "b2".repeat(32)) // named like a record, and none
+        val key = "$name.tmp" // a name that only a file of a record has
+        for (erase in listOf({ store.wipe() }, { store.revoke("kyd_1", wipe = true) == Ending.DONE })) {
+            assertTrue(folder.mkdir() && File(folder, "x").createNewFile())
+            File(dir, "$name.tmp").writeText("interrupted")
+            keys.create(key)
+            assertTrue("the record kept the erase from finishing", erase())
+            assertNull(store.load())
+            assertFalse(store.wiping || store.removable)
+            assertEquals(setOf(name), keys.held.keys)
+            assertEquals("an interrupted write stayed", listOf(name), dir.list()!!.toList())
+            assertEquals("seen", floors.load().decodeToString())
+            store.save(session, linking = true)
+        }
+        store.revoke("kyd_1", wipe = false)
+        assertEquals("seen", floors.load().decodeToString())
+    }
+
+    @Test
+    fun anEraseLeavesTheSignsOfALostRecord() {
+        val dir = sealed.parentFile!!
+        val floors = FloorsStore(dir, keys, "org", "ana").apply { save("seen".toByteArray()) }
+        val record = File(dir, floors.name)
+        assertTrue(record.renameTo(File(dir, "${floors.name}.tmp")))
+        assertTrue(store.wipe())
+        assertEquals(listOf("${floors.name}.tmp"), dir.list()!!.toList())
+        assertThrows(IOException::class.java) { floors.load() }
+    }
+
+    @Test
+    fun aPinThatCouldNotBeForgottenKeepsItsKeyAndTheWipeIsNotFinished() {
+        val dir = sealed.parentFile!!
+        var full = true
+        val store = SessionStore(dir, kept.drop(1).map { it.parentFile!! }, keys, {}, { check(!full) })
+        assertFalse("the PIN is still stored", store.wipe())
+        assertTrue(store.wiping && File(dir, "wiping").exists())
+        assertEquals("nobody could pass the lock", setOf("pin-pepper"), keys.held.keys)
+        assertFalse(sealed.exists() || kept.any { it.exists() })
+        restart()
+        assertNull(store.load())
+        assertTrue(store.wiping)
+        full = false
+        assertNull(store.load())
+        assertFalse(store.wiping || File(dir, "wiping").exists())
+        assertEquals(emptySet<String>(), keys.held.keys)
+        // Without a PIN no key is left to tell: settings that are still stored count too.
+        full = true
+        assertFalse(store.wipe())
+        assertTrue(store.wiping && File(dir, "wiping").exists())
+        full = false
+        assertNull(store.load())
+        assertFalse(store.wiping)
+    }
+
+    /** The app starts again: what only the memory held is gone. */
+    private fun restart() {
+        SessionStore.cached = null
+        SessionStore.begun = false
+    }
+
+    /** Whether [dir] now refuses new, renamed and deleted files. Not for root. */
+    private fun refuseWrites(dir: File) = dir.setWritable(false) && !File(dir, "probe").runCatching { createNewFile() }.getOrDefault(false)
+
+    @Test
+    fun aWipeIsNotedBeforeItTouchesTheLink() {
+        val dir = sealed.parentFile!!
+        val seen = mutableListOf<Boolean>()
+        val caches = kept.drop(1).map { it.parentFile!! }
+        // The app lock is forgotten first of all that can't be taken back.
+        assertTrue(SessionStore(dir, caches, keys, {}, { seen += File(dir, "wiping").exists() && sealed.exists() && "session" in keys.held && kept.all { it.exists() } }).wipe())
+        assertEquals(listOf(true), seen)
+    }
+
+    @Test
+    fun withoutANoteOnlyTheCopiesGoAndTheWipeIsTriedAgain() {
+        val dir = sealed.parentFile!!
+        assumeTrue(refuseWrites(dir))
+        try {
+            assertFalse(store.wipe())
+            assertEquals("the copies make room", listOf(true, false, false), kept.map { it.exists() })
+            assertEquals("the link and the lock stay whole", setOf("session", "signing-1", "signing-2", "pin-pepper", "biometric"), keys.held.keys)
+            assertTrue(sealed.exists() && forgotten == 0)
+            assertTrue("the wipe looks finished", store.wiping && store.removable)
+            assertNull("the link was given out", store.load())
+            assertThrows(UnfinishedWipe::class.java) { store.save(session, linking = true) }
+            assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe = true))
+            restart()
+            assertEquals("half a link was left", session, store.load())
+            assertFalse(store.wipe())
+        } finally {
+            dir.setWritable(true)
+        }
+        assertNull(store.load())
+        assertFalse(store.wiping || store.removable)
+        assertEquals(emptySet<String>(), keys.held.keys)
+        assertEquals(1, forgotten)
+    }
+
+    @Test
+    fun theSessionBecomesTheNoteWhenNoFileCanBeMade() {
+        // A link to a missing folder: nothing can be created under the marker's name, a rename replaces it.
+        val marker = File(sealed.parentFile, "wiping")
+        Files.createSymbolicLink(marker.toPath(), File(sealed.parentFile, "gone/x").toPath())
+        keys.failDelete += "biometric"
+        assertFalse(store.wipe())
+        assertTrue(marker.isFile && !sealed.exists())
+        restart()
+        assertNull(store.load())
+        assertFalse(store.wiping)
+        assertEquals(emptySet<String>(), keys.held.keys)
+    }
+
+    @Test
+    fun aRecordThatCannotBeLookedAtStaysAndTheWipeIsNotFinished() {
+        val dir = sealed.parentFile!!
+        val floors = FloorsStore(dir, keys, "org", "ana").apply { save("seen".toByteArray()) }
+        val record = File(dir, floors.name)
+        var hidden = false
+        // Names can be listed, but not what they are, from the moment the wipe is noted.
+        val blind = SessionStore(dir, kept.drop(1).map { it.parentFile!! }, keys, {}, { hidden = dir.setExecutable(false) && !record.exists() })
+        val done = try {
+            blind.wipe()
+        } finally {
+            dir.setExecutable(true)
+        }
+        assumeTrue(hidden)
+        assertFalse(done)
+        assertTrue(store.wiping)
+        assertNull(store.load())
+        assertFalse(store.wiping)
+        assertEquals("seen", floors.load().decodeToString())
     }
 
     @Test

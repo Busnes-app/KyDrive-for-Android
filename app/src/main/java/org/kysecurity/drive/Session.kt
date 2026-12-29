@@ -16,15 +16,14 @@ import org.kysecurity.drive.lock.Lock
 import java.io.File
 import java.io.IOException
 import java.nio.channels.FileChannel
+import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.UnrecoverableKeyException
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * A linked phone: the server, the device token, the account it belongs to, the alias of its
@@ -66,11 +65,11 @@ enum class Ending {
 /** A new link has to wait: the wipe before it isn't finished. */
 class UnfinishedWipe : IOException("the last wipe is not finished")
 
-/** The app's Keystore entries, as [SessionStore] needs them. */
+/** The app's Keystore entries, as [SessionStore] and [FloorsStore] need them. */
 internal interface Keys {
-    /** The session key, or null when there is none. Throws while the Keystore cannot answer. */
-    fun get(): SecretKey?
-    fun create(): SecretKey
+    /** The AES key called [alias], or null when there is none. Throws while the Keystore cannot answer. */
+    fun get(alias: String): SecretKey?
+    fun create(alias: String): SecretKey
     fun aliases(): List<String>
     fun delete(alias: String)
 }
@@ -89,7 +88,7 @@ class SessionStore internal constructor(
     private val keys: Keys,
     /** Ends every file handed to another app. */
     private val closeFiles: () -> Unit,
-    /** Forgets the app lock and in-memory state. */
+    /** Forgets the app lock, every other preference and in-memory state. Throws while one of them is left. */
     private val forgetApp: () -> Unit,
 ) {
     constructor(context: Context) : this(
@@ -100,7 +99,10 @@ class SessionStore internal constructor(
         {
             DemoMode.exit()
             ReviewExchangeState.reset()
-            Lock.forget(context.applicationContext)
+            val app = context.applicationContext
+            val others = listOf(Settings.PREFS, OUTAGE_PREFS).map { app.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().commit() }
+            check(Lock.forget(app) && others.all { it }) { "could not clear the preferences" }
+            File(app.dataDir, "shared_prefs").takeIf { it.exists() }?.syncDirectory() // a power cut must not bring the PIN back
         },
     )
 
@@ -120,13 +122,13 @@ class SessionStore internal constructor(
     fun load(): Session? = synchronized(LOCK) { read() }
 
     /** Whether a wipe has begun and isn't finished. [load] goes on with it. */
-    val wiping: Boolean get() = marker.exists()
+    val wiping: Boolean get() = begun || marker.exists()
 
     /** Whether a revocation could remove something: a link, also one that can't be read now, or the rest of a [wipe]. */
     val removable: Boolean get() = file.exists() || wiping
 
     private fun read(): Session? {
-        if (marker.exists() && !wipe()) return null
+        if (wiping && !wipe()) return null
         if (!file.exists()) return null
         val s = cached ?: open() ?: return null
         val revoked = pending() ?: return s
@@ -142,12 +144,7 @@ class SessionStore internal constructor(
         // An unreadable session is kept: the Keystore may only be busy, and the next load tries
         // again. If it is really lost, linking again replaces it.
         runCatching {
-            val key = checkNotNull(keys.get())
-            val bytes = file.readBytes()
-            check(bytes[0] == VERSION)
-            val cipher = Cipher.getInstance(TRANSFORM)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 1, IV))
-            val json = JSONObject(cipher.doFinal(bytes, 1 + IV, bytes.size - 1 - IV).toString(Charsets.UTF_8))
+            val json = JSONObject(unseal(checkNotNull(keys.get(ALIAS)), file.readBytes()).toString(Charsets.UTF_8))
             val pin = json.optString("pin").takeIf { it.isNotEmpty() }?.let { TlsPin(it, json.optString("identity_key").ifEmpty { null }, json.optLong("pin_issued_at")) }
             Session(json.getString("origin"), json.getString("token"), json.getString("user_id"), json.getString("user"), json.getString("device"), json.optString("key"), pin, json.optBoolean("marks"))
         }.onSuccess { cached = it }.getOrNull()
@@ -157,23 +154,22 @@ class SessionStore internal constructor(
         // The note that a list exists is never lost to a caller that held the session before it was made.
         val s = session.copy(marks = session.marks || encrypted.exists() || encryptedNext.exists() || cached?.let { it.token == session.token && it.marks } == true)
         if (wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
+        if (linking) dir.syncDirectory() // the marker of an earlier wipe must not come back after a power cut
         val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias).put("marks", s.marks)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
-        val cipher = try {
-            sealing(keys.get() ?: keys.create())
+        val data = json.toString().toByteArray()
+        val sealed = try {
+            seal(keys.get(ALIAS) ?: keys.create(ALIAS), data)
         } catch (e: InvalidKeyException) {
-            if (linking) sealing(keys.create()) else throw e
+            if (linking) seal(keys.create(ALIAS), data) else throw e
         } catch (e: UnrecoverableKeyException) {
-            if (linking) sealing(keys.create()) else throw e
+            if (linking) seal(keys.create(ALIAS), data) else throw e
         }
-        val sealed = byteArrayOf(VERSION) + cipher.iv + cipher.doFinal(json.toString().toByteArray())
         val tmp = File(dir, "session.tmp")
         tmp.writeBytes(sealed)
         check(tmp.renameTo(file)) { "could not store the session" }
         cached = s
     }
-
-    private fun sealing(key: SecretKey): Cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key) }
 
     /**
      * The pin of the session holding [token]. A replace lands only while that session is still
@@ -275,7 +271,7 @@ class SessionStore internal constructor(
      * no session and tries again.
      */
     fun revoke(token: String, wipe: Boolean): Ending = synchronized(LOCK) {
-        if (marker.exists()) return if (wipe()) Ending.DONE else Ending.UNFINISHED
+        if (wiping) return if (wipe()) Ending.DONE else Ending.UNFINISHED
         if (!file.exists()) return Ending.DONE
         val s = cached ?: open()
         if (s != null && s.token != token) return Ending.OTHER_LINK
@@ -322,25 +318,64 @@ class SessionStore internal constructor(
 
     /**
      * Crypto-shreds everything this app holds: the keys first, which makes the token and anything
-     * else under them unreadable at once, then the files. A marker written before anything else
-     * makes an interrupted wipe resume on the next [load]. Idempotent; safe when unlinked.
+     * else under them unreadable at once, then the files. Idempotent; safe when unlinked.
      *
-     * True once nothing is left. Otherwise the marker stays: [load] gives no session and goes on
-     * with the wipe, and [save] refuses a new link until it is finished.
+     * The link, its keys and the app lock are touched only once a marker is on the disk ([mark]), which
+     * makes an interrupted wipe resume on the next [load]. A phone that can't store one keeps them, gives
+     * no session while the app runs and tries again on every [load].
+     *
+     * Only the safety records stay, files and keys ([FloorsStore.keepsFile], [FloorsStore.keepsKey]).
+     *
+     * True once nothing else is left, the PIN and settings included, and the marker is gone for good. Until then [save] refuses a new link.
      */
     fun wipe(): Boolean = synchronized(LOCK) {
+        begun = true
         cached = null
         unkept.clear()
-        runCatching { marker.createNewFile() } // tried again below if anything is left
         closeFiles()
-        runCatching(forgetApp)
-        runCatching { keys.aliases() }.getOrDefault(emptyList()).forEach { runCatching { keys.delete(it) } }
-        val held = { caches.flatMap { it.listFiles().orEmpty().toList() } + dir.listFiles().orEmpty().filter { it != marker } }
-        held().forEach { it.deleteRecursively() }
-        val done = held().isEmpty() && runCatching { keys.aliases().isEmpty() }.getOrDefault(false)
-        if (done) marker.delete() else runCatching { marker.createNewFile() }
-        done && !marker.exists()
+        if (!mark()) return false
+        val forgotten = runCatching(forgetApp).isSuccess
+        // A PIN that is still stored keeps its key: without it nobody could pass the lock to finish the wipe.
+        runCatching(::foreignKeys).getOrDefault(emptyList()).filter { forgotten || it != Lock.PEPPER }.forEach { runCatching { keys.delete(it) } }
+        runCatching(::copies).getOrDefault(emptyList()).forEach { it.deleteRecursively() }
+        // A file whose kind can't be told now may be a safety record: it stays, and the wipe isn't finished.
+        dir.listFiles().orEmpty().filter { runCatching { foreign(it) }.getOrDefault(false) }.forEach { it.deleteRecursively() }
+        val done = runCatching {
+            check(forgotten && copies().isEmpty() && list(dir).none(::foreign) && foreignKeys().isEmpty())
+            (present() + dir).forEach { it.syncDirectory() }
+            check(marker.delete())
+            dir.syncDirectory() // a marker that came back would erase the next link
+        }.isSuccess
+        begun = !done
+        done
     }
+
+    /**
+     * Notes on the disk that a wipe has begun; false when that can't be done. On full storage the copies
+     * of files go first, to make room, and then the session itself becomes the note: a rename needs none.
+     */
+    private fun mark(): Boolean {
+        fun note(store: () -> Unit) = runCatching {
+            store()
+            dir.syncDirectory()
+            check(marker.exists())
+        }.isSuccess
+        if (note { marker.createNewFile() }) return true
+        runCatching(::copies).getOrDefault(emptyList()).forEach { it.deleteRecursively() }
+        return note { marker.createNewFile() } || note { check(file.renameTo(marker)) }
+    }
+
+    /** What is in [folder]. An error is never taken for an empty folder. */
+    private fun list(folder: File): List<File> = folder.listFiles()?.toList() ?: throw IOException("could not list this app's files")
+
+    /** The cache folders, but for those that surely don't exist. */
+    private fun present() = caches.filterNot { Files.notExists(it.toPath()) }
+
+    private fun copies() = present().flatMap(::list)
+
+    private fun foreign(file: File) = file != marker && !FloorsStore.keepsFile(file)
+
+    private fun foreignKeys() = keys.aliases().filterNot(FloorsStore::keepsKey)
 
     internal companion object {
         /** Taken by load, save, wipe, revoke and pin replacement, process-wide. */
@@ -352,30 +387,31 @@ class SessionStore internal constructor(
         /** Marks met but not stored yet, as lines of the list. They stop every use of files until they are, or this process ends. */
         internal val unkept = mutableSetOf<String>()
 
+        /** A wipe was asked for and isn't finished, also when the storage couldn't note it. */
+        @Volatile internal var begun = false
+
         internal const val ALIAS = "session"
-        private const val TRANSFORM = "AES/GCM/NoPadding"
-        private const val VERSION: Byte = 1
-        private const val IV = 12
     }
 }
 
-private object AndroidKeys : Keys {
+internal object AndroidKeys : Keys {
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    override fun get() = keyStore().getKey(SessionStore.ALIAS, null) as SecretKey?
+    override fun get(alias: String) = keyStore().getKey(alias, null) as SecretKey?
 
     override fun aliases(): List<String> = keyStore().aliases().toList()
 
     override fun delete(alias: String) = keyStore().deleteEntry(alias)
 
-    override fun create(): SecretKey = try {
-        generate(strongBox = true)
+    /** The session is small and gets a StrongBox key; a safety record is too large for that slow chip. */
+    override fun create(alias: String): SecretKey = try {
+        generate(alias, strongBox = alias == SessionStore.ALIAS)
     } catch (_: StrongBoxUnavailableException) {
-        generate(strongBox = false)
+        generate(alias, strongBox = false)
     }
 
-    private fun generate(strongBox: Boolean): SecretKey {
-        val spec = KeyGenParameterSpec.Builder(SessionStore.ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+    private fun generate(alias: String, strongBox: Boolean): SecretKey {
+        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)

@@ -74,10 +74,25 @@
   with a message and leaves the phone's file alone, a backup that points to one switches itself off
   and says so once, and a DocumentsProvider leaves the workspace out of its roots. No text may claim
   such a file was uploaded or backed up.
-- Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token,
-  with a marker that resumes a wipe after a crash. The marker goes only once no key and no file is
-  left; until then `load` gives no session and no new link is stored. A session that cannot be read is kept;
-  only a new link may replace its key.
+- Unlink and the wrong-PIN erase always wipe: Keystore keys first, then the cache and token, with a
+  marker, on the disk before the link, its keys or the app lock is touched, that resumes a wipe after a
+  crash. If it can't be stored, cached and offline copies go first to make room, then the session file is
+  renamed to it. A phone that can do neither keeps the link whole, gives no session while the app runs and
+  tries again on every `load`. The marker goes only once the preferences
+  (PIN, settings, outage clock) are cleared on the disk and no key and no file but the safety records is
+  left; a PIN that can't be cleared keeps `pin-pepper`. Until then `load` gives no session and no new link is stored. A session that cannot be read is
+  kept; only a new link may replace its key. A new preference file goes into the wipe too.
+- `FloorsStore` keeps one safety record per account: the newest workspace states this phone has seen, which
+  a server may never go below. It is the only thing every erase and sign-out leaves, file and Keystore key
+  (`FloorsStore.keepsFile`, `keepsKey`), and neither names the account. A later write that was interrupted goes when its record is there. An erase leaves
+  a file it can't look at and isn't finished. A record that is lost or can't be read is an error, never an
+  empty one: the Go library would start afresh.
+- The Go library in `gocore/` does the cryptography and the checks for encrypted workspaces; Kotlin does
+  HTTP, TLS, Keystore, files and screens and never decides that something is genuine. The submodule's
+  gitlink is the only record of its `kydrive-server` commit, `gocore/NDK_VERSION` names the NDK, and
+  `buildGoCore` builds it from source, never from a prebuilt AAR. Only Krotri builds carry it: code that uses
+  it lives in `src/krotri`, its device tests in `src/androidTestKrotri`, and `kyFdroid` must build without
+  the submodule, Go and the NDK. Krotri release builds hold `arm64-v8a` only; debug builds add `x86_64`.
 - A save downloads and checks the file in an unnamed temporary file first, and only then replaces
   the document the user chose (`saveTo`). A failed download changes nothing there, and a save never
   deletes a document: the app can't tell a new one from one that already existed. When the provider
@@ -141,8 +156,8 @@
   mismatches, encryption, unsupported methods, unsafe names, Unicode NFC/NFD collisions, case
   collisions outside `res/`, corrupt CRC/deflate streams, and zip bombs) and inspects all
   three unsigned files with pinned `aapt2` (`36.0.0`) and SHA-256-pinned Google `bundletool`
-  (`applicationId`, `versionName`, `versionCode`, non-debuggable, single `base` module, zero
-  native `.so` libraries, no fixtures, and manifest `org.kysecurity.release.brand`/`channel`
+  (`applicationId`, `versionName`, `versionCode`, non-debuggable, single `base` module, exactly
+  the native libraries in `expected_so` (`libgojni.so` for `arm64-v8a`), no fixtures, and manifest `org.kysecurity.release.brand`/`channel`
   consistency — which catches mislabelled/swapped files, while protection against compromised
   build dependencies relies on `gradle/verification-metadata.xml`, commit-pinned Actions, and
   review) before emitting verified SHA-256 digests. The isolated `sign-and-publish` job

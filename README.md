@@ -64,6 +64,8 @@ Branding (`brand`: `krotri` / `ky`) is separated from distribution channel (`cha
 ```
 
 Needs JDK 25 and the Android SDK (API 36.1); the app runs on Android 12 (API 31) or newer.
+Krotri builds also need Go and the Android NDK, and the submodule (`git submodule update --init`);
+see the [development guide](docs/src/development.md).
 The Gradle wrapper and dependency checksums are committed.
 
 CI also runs the wire tests against a pinned real Krotri Drive server, a bounded Jazzer fuzz

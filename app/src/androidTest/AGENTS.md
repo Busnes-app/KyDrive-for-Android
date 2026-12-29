@@ -6,7 +6,10 @@ enforcement, the certificate floor on the app's own HTTPS path, and the sign-in 
 Owns `LockRecreationTest`, `CertFloorDeviceTest` and `SignInFooterTest`, and future tests requiring a real Activity
 lifecycle or the platform's own TLS stack.
 
+Also owns `app/src/androidTestKrotri/`: `GoCoreTest`, the Go library over a real Keystore, in Krotri builds only.
+
 # Local Contracts
+- `GoCoreTest` uses a made-up identity of no account and deletes the safety records it wrote.
 - Use a disposable emulator and synthetic in-memory lock state; restore the process singleton
   after each test.
 - Block derivation deterministically so the replacement activity starts before stale setup

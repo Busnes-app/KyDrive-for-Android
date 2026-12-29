@@ -7,7 +7,7 @@ import java.io.File
 
 /** What keeps readable names and files away from encrypted workspaces, as rules on the source. */
 class EncryptedRulesTest {
-    private val sources = File("src/main/java").walkTopDown().filter { it.extension == "kt" }.toList()
+    private val sources = listOf("main", "krotri").flatMap { File("src/$it/java").walkTopDown().filter { f -> f.extension == "kt" } }
     private fun using(pattern: String) = sources.filter { Regex(pattern).containsMatchIn(it.readText()) }.map { it.name }.sorted()
 
     @Test
