@@ -56,6 +56,11 @@ class Api(
     private val pins: PinStore = MemoryPins(),
     private val tls: Tls? = null,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    /**
+     * Sends a body once, without a copy that the platform could send again by itself. Only JVM tests
+     * turn it off: desktop Java drops the text of a 401 to a streamed body, Android keeps it.
+     */
+    private val streamed: Boolean = true,
 ) {
 
     /** Redeems a scanned phone code, enrolling [key] when there is one. A used or expired code is a 400. */
@@ -199,7 +204,7 @@ class Api(
             }
             if (body != null) {
                 conn.doOutput = true
-                conn.setFixedLengthStreamingMode(len)
+                if (streamed) conn.setFixedLengthStreamingMode(len)
                 conn.outputStream.use { it.write(body, off, len) }
             }
             conn.responseCode

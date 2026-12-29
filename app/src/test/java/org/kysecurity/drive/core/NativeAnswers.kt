@@ -45,7 +45,7 @@ internal class NativeAnswers : AutoCloseable {
         const val DEVICE = "GET /api/drive/device"
         const val ACCOUNT = "GET /api/vault/account"
         const val RECOVERY = "GET /api/vault-recovery"
-        const val KEY = "GET /api/vault-keys/upmgr"
+        const val KEY = "GET /api/vault-keys/usr_upmgr"
         const val UNLINK = "DELETE /api/devices/self"
     }
 }

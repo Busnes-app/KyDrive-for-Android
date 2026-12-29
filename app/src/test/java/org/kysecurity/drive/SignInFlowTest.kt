@@ -48,7 +48,7 @@ class SignInFlowTest {
         return SignInFlow(ORIGIN, SignInTrust(ISSUER, "client", "$ORIGIN/auth/android/callback"), browser, store, signing, { "Pixel" }) { token, key, pins ->
             // The leaf a real connection would pin.
             if (pins.current() == null) pins.replace(null, TlsPin.first("leaf", 1))
-            Api(server.origin, token, key, pins)
+            Api(server.origin, token, key, pins, streamed = false)
         }
     }
 
@@ -89,7 +89,7 @@ class SignInFlowTest {
         assertTrue(flow().finish(LINK))
         val s = checkNotNull(store.load())
         assertTrue(s.signedIn)
-        assertEquals(listOf(ORIGIN, "upmgr", "Pixel", "leaf"), listOf(s.origin, s.userId, s.device, s.pin?.leaf))
+        assertEquals(listOf(ORIGIN, "usr_upmgr", "Pixel", "leaf"), listOf(s.origin, s.userId, s.device, s.pin?.leaf))
         assertEquals(server.body("exchange").getString("token"), s.token)
         assertArrayEquals("identity".toByteArray(), store.identity(s))
         assertNull("the wait is over", store.keptSignIn())
@@ -182,7 +182,7 @@ class SignInFlowTest {
     @Test
     fun aPhoneLinkedWithACodeIsNotReplaced() {
         keys.create("signing-1")
-        store.save(Session(ORIGIN, "kyd_1", "upmgr", "ana", "Pixel", "signing-1"), linking = true)
+        store.save(Session(ORIGIN, "kyd_1", "usr_upmgr", "ana", "Pixel", "signing-1"), linking = true)
         assertEquals(SignInProblem.OTHER_ACCOUNT, problem { flow().start() })
         assertEquals(emptyList<String>(), server.routes())
     }

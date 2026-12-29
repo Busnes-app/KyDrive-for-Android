@@ -14,8 +14,8 @@ import java.util.Base64
 /** The sign-in routes, against answers recorded from a real server. */
 class NativeSignInTest {
     private val server = NativeAnswers()
-    private val api = Api(server.origin)
-    private val linked = Api(server.origin, "kyd_ro.t")
+    private val api = Api(server.origin, streamed = false)
+    private val linked = Api(server.origin, "kyd_ro.t", streamed = false)
     private val old = SoftwareKey()
     private val next = SoftwareKey()
     private val code = SignInCode("c", "s", "v", "pk", "Pixel")
@@ -41,7 +41,7 @@ class NativeSignInTest {
         val made = exchange()
         assertTrue(readOnly(made.token))
         assertEquals(server.body("exchange").getString("device_id"), made.deviceId)
-        assertEquals("upmgr", made.userId)
+        assertEquals("usr_upmgr", made.userId)
         val asked = server.asked.single()
         assertEquals(setOf("code", "state", "code_verifier", "keyring_pk", "public_key", "name", "platform"), asked.json.keys().asSequence().toSet())
         assertEquals(Base64.getEncoder().encodeToString(next.spki), asked.json.getString("public_key"))
@@ -107,11 +107,11 @@ class NativeSignInTest {
         server.on(NativeAnswers.RECOVERY, "vault_recovery", "suspended")
         assertArrayEquals(server.recorded("binding").second.toByteArray(), linked.binding())
         assertThrows(ApiError::class.java) { linked.binding() }
-        linked.vaultAccount().let { assertEquals(listOf("upmgr", "https://127.0.0.1:52468"), listOf(it.userId, it.identityOrigin)) }
+        linked.vaultAccount().let { assertEquals(listOf("usr_upmgr", "https://127.0.0.1:52468"), listOf(it.userId, it.identityOrigin)) }
         assertTrue(assertThrows(ApiError::class.java) { linked.vaultAccount() }.signInAgain)
         // What the server's own code computes for the same key.
-        assertEquals("08173ad9aa651f59462309b295128b800c5d433525d40887b820ab12afa98a25", linked.vaultFingerprint("upmgr"))
-        assertNull(linked.vaultFingerprint("upmgr"))
+        assertEquals("08173ad9aa651f59462309b295128b800c5d433525d40887b820ab12afa98a25", linked.vaultFingerprint("usr_upmgr"))
+        assertNull(linked.vaultFingerprint("usr_upmgr"))
         assertNull(linked.vaultRecovery())
         assertThrows("only 404 says there is none", ApiError::class.java) { linked.vaultRecovery() }
     }

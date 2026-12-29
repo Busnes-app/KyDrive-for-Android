@@ -23,6 +23,8 @@ and restored around the browser, in Krotri builds only.
   stack may not negotiate it. Refusals assert no server request line.
 - The strong-certificate control also verifies that a wrong leaf pin fails through the
   production adapter before any request line, so pinning cannot replace the strength floor.
+- A refused POST must keep its text on Android: the exchange reads `device_key` from a 401. JVM tests
+  build `Api` with `streamed = false`, because desktop Java drops that text.
 - `SignInFooterTest` wipes the session first, then checks the drawn unlinked screen: the operator
   line on one uncut line at the bottom, with Privacy Policy above it on every build and EULA beside it on Krotri builds only.
   Its narrow-screen case (`LargeFontNarrowScreen`: 360dp, font scale 2.0, restored after) wants
