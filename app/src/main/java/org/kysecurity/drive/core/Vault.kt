@@ -146,6 +146,16 @@ interface PlainFile : Closeable {
 private const val FORMAT = "KyDrive-Vault-Format"
 private val vaultHeaders = mapOf(FORMAT to "2")
 
+/**
+ * The vault the server names for the account's own workspace, or null when it names none. It is only the
+ * server's word: `Vaults` compares it with the one this phone knows.
+ */
+internal fun Api.personalVault(): String? {
+    val all = array("GET", "/api/drive/workspaces")
+    val own = (0 until all.length()).map(all::getJSONObject).firstOrNull { it.getString("kind") == "personal" }
+    return if (own == null || own.isNull("vault")) null else own.getString("vault").ifEmpty { null }
+}
+
 /** Asks whether this phone may still read [vault]. Returns only for the server's yes. */
 internal fun Api.vaultAccess(vault: String, ms: Long = 60_000): Unit = Deadline(ms).use {
     val conn = open("GET", "/api/vaults/${Api.enc(vault)}/notices", vaultHeaders, deadline = it)
@@ -180,8 +190,11 @@ internal fun unnamed(name: File): RandomAccessFile {
 /**
  * Downloads version [number] of [file], still encrypted, into [into], and returns the signed manifest sent
  * with it. Nothing here is checked yet: the Go library compares every byte before it reads any.
+ * [progress] hears how many bytes have arrived; what it throws ends the download.
  */
-internal fun Api.vaultDownload(vault: String, file: String, number: Long, plain: Long, into: RandomAccessFile, ms: Long = downloadMs(sealedSize(plain))): ByteArray = Deadline(ms).use { deadline ->
+internal fun Api.vaultDownload(
+    vault: String, file: String, number: Long, plain: Long, into: RandomAccessFile, ms: Long = downloadMs(sealedSize(plain)), progress: (Long) -> Unit = {},
+): ByteArray = Deadline(ms).use { deadline ->
     require(number > 0 && plain >= 0)
     val conn = open("GET", "/api/vaults/${Api.enc(vault)}/files/${Api.enc(file)}/versions/$number", vaultHeaders, deadline = deadline)
     try {
@@ -192,16 +205,18 @@ internal fun Api.vaultDownload(vault: String, file: String, number: Long, plain:
         } catch (_: IllegalArgumentException) {
             throw TransferError("the file's manifest can't be read")
         }
-        var left = sealedSize(plain)
+        val most = sealedSize(plain)
+        var arrived = 0L
         val buf = ByteArray(64 * 1024)
         conn.inputStream.use {
             while (true) {
                 val n = it.read(buf)
                 deadline.check()
                 if (n < 0) break
-                left -= n
-                if (left < 0) throw TransferError("the file is longer than the workspace says")
+                arrived += n
+                if (arrived > most) throw TransferError("the file is longer than the workspace says")
                 onThisPhone { into.write(buf, 0, n) }
+                progress(arrived)
             }
         }
         decoded

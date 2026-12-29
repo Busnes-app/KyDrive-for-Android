@@ -24,22 +24,23 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Hands a file to the app the user opens it in, without a copy on disk: reads go to the server
- * as ranges pinned to the listed version (If-Range on its digest). Not exported; each URI is
- * granted to one app by the intent that opens it, and is an unguessable token that lives as
- * long as the process.
+ * Hands a file to the app the user opens it in, without a readable copy on disk. Reads of a plain file go to
+ * the server as ranges pinned to the listed version (If-Range on its digest). An encrypted file is
+ * downloaded and checked before it gets here; each read decrypts only its own pieces, in memory.
+ * Not exported; each URI is granted to one app by the intent that opens it, and is an unguessable
+ * token that lives at most as long as the process.
  */
 class OpenProvider : ContentProvider() {
     override fun onCreate() = true
 
     // A locked app hands nothing out: not a file, nor even its name or type.
-    override fun getType(uri: Uri): String? = live(uri)?.let { mimeType(it.file.name) }
+    override fun getType(uri: Uri): String? = live(uri)?.let { mimeType(it.name) }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor? {
         val o = live(uri) ?: return null
         val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         return MatrixCursor(cols, 1).apply {
-            addRow(cols.map { if (it == OpenableColumns.SIZE) o.file.size else if (it == OpenableColumns.DISPLAY_NAME) o.file.name else null })
+            addRow(cols.map { if (it == OpenableColumns.SIZE) o.size else if (it == OpenableColumns.DISPLAY_NAME) o.name else null })
         }
     }
 
@@ -47,30 +48,29 @@ class OpenProvider : ContentProvider() {
         val o = live(uri) ?: throw FileNotFoundException()
         if (mode != "r") throw SecurityException("read only")
         val app = context!!.applicationContext
-        val drive = o.session.drive(app)
-        val workspace by lazy { drive.plain(o.file.workspace) } // on the first read, off this thread
+        val token = uri.lastPathSegment!!
+        if (o is Sealed && !recent.acquire(token)) throw FileNotFoundException()
+        val done = { if (o is Sealed) recent.release(token) }
+        val fetch = o.reader(app)
         // The generation recorded when the URI was made: a wipe at any point after that,
         // even between the lookup above and here, leaves this reader dead.
-        val range = RangeReader(o.file.size, WINDOW, { generation == o.generation && open(app) && o.plain(app) }) { off, len ->
-            try {
-                drive.range(workspace, o.file, off, len).also { answered(app, o.session) }
-            } catch (e: Exception) {
-                // Revoked or paused while another app reads: act on it now, as any other request would.
-                failure(app, o.session, e)
-                throw e
-            }
-        }
+        val range = RangeReader(o.size, WINDOW, { generation == o.generation && open(app) && o.held(app) && o.allowed() }, fetch)
         val storage = app.getSystemService(StorageManager::class.java)
-        return storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, Reader(o.file.size, range), handler)
+        return try {
+            storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, Reader(o.size, range, done), handler)
+        } catch (e: Exception) {
+            done()
+            throw e
+        }
     }
 
-    private fun live(uri: Uri): Opened? = if (open(context!!)) opened[uri.lastPathSegment]?.takeIf { it.plain(context!!) } else null
+    private fun live(uri: Uri): Opened? = if (open(context!!)) opened[uri.lastPathSegment]?.takeIf { it.held(context!!) } else null
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
 
-    private class Reader(private val size: Long, private val range: RangeReader) : ProxyFileDescriptorCallback() {
+    private class Reader(private val size: Long, private val range: RangeReader, private val done: () -> Unit) : ProxyFileDescriptorCallback() {
         override fun onGetSize() = size
 
         override fun onRead(offset: Long, size: Int, data: ByteArray): Int = try {
@@ -79,27 +79,83 @@ class OpenProvider : ContentProvider() {
             throw ErrnoException("read", OsConstants.EIO)
         }
 
-        override fun onRelease() = range.close()
+        override fun onRelease() {
+            range.close()
+            done()
+        }
     }
 
-    private class Opened(val session: Session, val file: FileItem, val generation: Int) {
-        /** Not marked as encrypted since; asks nobody. To another app a marked file is not there. */
-        fun plain(context: Context): Boolean =
-            runCatching { SessionStore(context).marks(session).refuse(file.workspace) }.isSuccess
+    private abstract class Opened(val session: Session, val name: String, val size: Long) {
+        val generation = OpenProvider.generation
+
+        /** Whether it is still there for other apps; asks nobody. */
+        open fun held(context: Context): Boolean = true
+
+        /** Whether one more piece may be read now; may ask the server. */
+        open fun allowed(): Boolean = true
+
+        /** What fetches the pieces for one opening. */
+        abstract fun reader(app: Context): (Long, Int) -> ByteArray
+    }
+
+    private class Streamed(session: Session, private val file: FileItem) : Opened(session, file.name, file.size) {
+        /** Not marked as encrypted since. */
+        override fun held(context: Context): Boolean = runCatching { SessionStore(context).marks(session).refuse(file.workspace) }.isSuccess
+
+        override fun reader(app: Context): (Long, Int) -> ByteArray {
+            val drive = session.drive(app)
+            val workspace by lazy { drive.plain(file.workspace) } // on the first read, off this thread
+            return { off, len ->
+                try {
+                    drive.range(workspace, file, off, len).also { answered(app, session) }
+                } catch (e: Exception) {
+                    // Revoked or paused while another app reads: act on it now, as any other request would.
+                    failure(app, session, e)
+                    throw e
+                }
+            }
+        }
+    }
+
+    private class Sealed(session: Session, name: String, private val file: OpenVaultFile) : Opened(session, name, file.plain.size) {
+        override fun allowed(): Boolean = runCatching(file::allowed).isSuccess
+        override fun reader(app: Context): (Long, Int) -> ByteArray = file.plain::read
     }
 
     companion object {
         private const val WINDOW = 1 shl 20
         private val opened = ConcurrentHashMap<String, Opened>()
+        private val recent = RecentFiles(max = 4)
 
         // Bumped by forget(): readers opened under an older generation return nothing more.
         @Volatile private var generation = 0
         private val handler by lazy { Handler(HandlerThread("open-files").apply { start() }.looper) }
 
-        fun uri(context: Context, session: Session, file: FileItem): Uri {
+        fun uri(context: Context, session: Session, file: FileItem): Uri = uri(context, UUID.randomUUID().toString(), Streamed(session, file))
+
+        /** Takes over [file], and closes it once other files or a lock, pause or unlinking end it. */
+        internal fun uri(context: Context, session: Session, name: String, file: OpenVaultFile): Uri {
             val token = UUID.randomUUID().toString()
-            opened[token] = Opened(session, file, generation)
+            val sealed = Sealed(session, name, file)
+            return uri(context, token, sealed).also {
+                recent.add(token) {
+                    opened.remove(token)
+                    file.plain.close()
+                }
+                if (generation != sealed.generation) drop(it) // forgotten in between
+            }
+        }
+
+        private fun uri(context: Context, token: String, o: Opened): Uri {
+            opened[token] = o
             return Uri.Builder().scheme("content").authority("${context.packageName}.open").appendPath(token).build()
+        }
+
+        /** No app took [uri]. */
+        fun drop(uri: Uri) {
+            val token = uri.lastPathSegment ?: return
+            opened.remove(token)
+            recent.drop(token)
         }
 
         /**
@@ -111,10 +167,11 @@ class OpenProvider : ContentProvider() {
             return !(outageClock(context).overdue() || signInOver(context)).also { if (it) forget() }
         }
 
-        /** Unlink, revoke and pause: no granted URI opens again, and open ones stop reading. */
+        /** Unlink, revoke, pause and lock: no granted URI opens again, open ones stop reading, and encrypted copies go. */
         fun forget() {
             generation++
             opened.clear()
+            recent.clear()
         }
 
         fun mimeType(name: String): String =

@@ -71,29 +71,47 @@ internal class FloorsStore(private val dir: File, private val keys: Keys, org: S
     fun phoneId(): String = synchronized(LOCK) {
         val stored = File(dir, "$name.id")
         if (stored.exists()) stored.readText().takeIf(UUID_TEXT::matches)?.let { return it }
-        val id = UUID.randomUUID().toString()
-        val new = File(dir, "$name.id.tmp")
+        UUID.randomUUID().toString().also { replace(stored, it) }
+    }
+
+    /**
+     * The vault of the account's own workspace as this phone first showed it, or null before that. The server
+     * alone says which vault that is, so another one, or none, is not opened unasked. One that can't be
+     * read is an error: without it the phone would believe the server again.
+     */
+    fun knownVault(): String? = synchronized(LOCK) {
+        val stored = File(dir, "$name.vault")
+        if (!stored.exists()) null else stored.readText().takeIf(UUID_TEXT::matches) ?: throw IOException("this phone's note of its workspace is damaged")
+    }
+
+    /** Notes [vault] as the account's own, in place of any earlier one. */
+    fun keepVault(vault: String): Unit = synchronized(LOCK) {
+        require(UUID_TEXT.matches(vault))
+        replace(File(dir, "$name.vault"), vault)
+    }
+
+    private fun replace(file: File, text: String) {
+        val new = File(dir, "${file.name}.tmp")
         new.outputStream().use {
-            it.write(id.toByteArray())
+            it.write(text.toByteArray())
             it.fd.sync()
         }
-        if (!new.renameTo(stored)) throw IOException("could not store this phone's ID")
+        if (!new.renameTo(file)) throw IOException("could not store a part of this phone's safety record")
         dir.syncDirectory()
-        id
     }
 
     companion object {
         private val UUID_TEXT = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
         private const val PREFIX = "floors-"
         private val KEY = Regex("floors-[0-9a-f]{64}")
-        private val FILE = Regex("floors-[0-9a-f]{64}(\\.(first|tmp|id))?")
+        private val FILE = Regex("floors-[0-9a-f]{64}(\\.(first|tmp|id|vault))?")
         private val LOCK = Any()
 
         /** Whether an erase leaves the Keystore key called [alias]. */
         fun keepsKey(alias: String): Boolean = KEY.matches(alias)
 
         /**
-         * Whether an erase leaves [file]: a record, its first write or the [phoneId], never a directory. A later
+         * Whether an erase leaves [file]: a record, its first write, the [phoneId] or the [knownVault], never a directory. A later
          * write that was interrupted goes while its record is there; without it, it is the sign that the
          * record was lost.
          * Throws when it can't tell.

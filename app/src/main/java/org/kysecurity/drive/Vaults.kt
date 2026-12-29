@@ -10,6 +10,7 @@ import org.kysecurity.drive.core.VaultAccess
 import org.kysecurity.drive.core.VaultError
 import org.kysecurity.drive.core.VaultKind
 import org.kysecurity.drive.core.onThisPhone
+import org.kysecurity.drive.core.personalVault
 import org.kysecurity.drive.core.sealedSize
 import org.kysecurity.drive.core.unnamed
 import org.kysecurity.drive.core.vaultAccess
@@ -96,6 +97,19 @@ internal object Vaults {
         return checked
     }
 
+    /**
+     * What to show for the account's own workspace. A vault other than the one this phone knows is opened only
+     * when it is [instead], which the person agreed to; it becomes the known one once its files are shown.
+     */
+    fun personal(context: Context, session: Session, accepted: List<String>, instead: String?): VaultScreen {
+        val app = context.applicationContext
+        val vault = session.api(app).personalVault()
+        val floors = FloorsStore(app, session.org, session.userId)
+        return personalScreen(vault, onThisPhone(floors::knownVault), instead, session.userId, { onThisPhone { floors.keepVault(it) } }) {
+            check(app, session, it, VaultKind.WORKSPACE, accepted)
+        }
+    }
+
     fun acceptKey(context: Context, session: Session, user: String, fingerprint: String) = client(context, session).acceptKey(user, fingerprint)
     fun confirmReduced(context: Context, session: Session, vault: String) = client(context, session).confirmReduced(vault)
     fun recheck(context: Context, session: Session) = client(context, session).recheck()
@@ -103,9 +117,9 @@ internal object Vaults {
     /**
      * Downloads version [number] of [file], of [size] readable bytes, and opens it once all of it is checked.
      * What is stored stays encrypted, and its file has no name before the first byte arrives, so it is
-     * gone however this ends.
+     * gone however this ends. [progress] hears how many of its [sealedSize] bytes have arrived.
      */
-    fun open(context: Context, session: Session, vault: CheckedVault, file: String, number: Long, size: Long): OpenVaultFile {
+    fun open(context: Context, session: Session, vault: CheckedVault, file: String, number: Long, size: Long, progress: (Long) -> Unit = {}): OpenVaultFile {
         val app = context.applicationContext
         val api = session.api(app)
         val temp = onThisPhone {
@@ -114,7 +128,7 @@ internal object Vaults {
         }
         val sent = phoneTime(app)
         val plain = temp.use {
-            val manifest = api.vaultDownload(vault.id, file, number, size, it)
+            val manifest = api.vaultDownload(vault.id, file, number, size, it, progress = progress)
             // The library opens it by this process's own name for it, and keeps it open.
             ParcelFileDescriptor.dup(it.fd).use { fd -> vault.open(file, number, manifest, "/proc/self/fd/${fd.fd}") }
         }
