@@ -194,7 +194,7 @@ class Api(
         val next = try {
             val observed = conn.leaf()
             if (conn.responseCode != 200 || observed == null) return false
-            val statement = parse(conn.inputStream.use { it.readBounded(4096) })
+            val statement = parse(conn.inputStream.use { it.readBounded(4096, check = deadline::check) })
             TlsPins.accept(stored, URI(origin).host.lowercase(), observed, statement, now())
         } finally {
             conn.disconnect()
@@ -263,9 +263,9 @@ class Api(
 
         fun enc(s: String): String = URLEncoder.encode(s, "UTF-8") // the Charset overload needs API 33
 
-        /** The refusal [conn] brought. [check] throws when its body took too long: without its code it could mean anything. */
+        /** The refusal [conn] brought. [check], asked after every read, throws when its body took too long: without its code it could mean anything. */
         internal fun error(conn: HttpURLConnection, check: () -> Unit = {}): ApiError {
-            val json = conn.errorStream?.use { runCatching { parse(it.readBounded(4096)) }.getOrNull() }
+            val json = conn.errorStream?.use { runCatching { parse(it.readBounded(4096, check = check)) }.getOrNull() }
             check()
             return error(conn.responseCode, conn.url.path, json)
         }
@@ -288,8 +288,8 @@ class Api(
         private fun JSONObject.str(key: String): String =
             optString(key).ifEmpty { throw IOException("KyDrive's answer lacks $key") }
 
-        private fun InputStream.readBounded(max: Int, tooLarge: () -> IOException = { IOException("KyDrive's answer is too large") }): String =
-            bytes(max.toLong(), tooLarge).toString(Charsets.UTF_8)
+        private fun InputStream.readBounded(max: Int, tooLarge: () -> IOException = { IOException("KyDrive's answer is too large") }, check: () -> Unit = {}): String =
+            bytes(max.toLong(), tooLarge, check).toString(Charsets.UTF_8)
 
         private fun InputStream.bytes(max: Long, tooLarge: () -> IOException, check: () -> Unit = {}): ByteArray {
             val out = java.io.ByteArrayOutputStream()
