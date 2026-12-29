@@ -144,7 +144,8 @@ class FloorsStoreTest {
     fun onlyItsOwnNamesAreKept() {
         val name = "floors-" + "a1".repeat(32)
         fun file(name: String) = File(dir, name).apply { writeText("x") }
-        for (kept in listOf(name, "$name.first", "$name.tmp")) assertTrue(kept, FloorsStore.keepsFile(file(kept)))
+        for (kept in listOf("$name.first", "$name.tmp", name)) assertTrue(kept, FloorsStore.keepsFile(file(kept)))
+        assertFalse("a later write goes while its record is there", FloorsStore.keepsFile(File(dir, "$name.tmp")))
         val others = listOf("session", "floors", "floors-", "x$name", "$name.bak", "$name\n", name.dropLast(1), name.uppercase())
         for (other in others) assertFalse(other, FloorsStore.keepsFile(file(other)) || FloorsStore.keepsKey(other))
         assertTrue(FloorsStore.keepsKey(name))
