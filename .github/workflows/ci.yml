@@ -50,6 +50,7 @@ jobs:
         run: >-
           ./gradlew
           testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest
+          testKrotriGithubStagingUnitTest
           lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug
           compileKrotriPlayDebugAndroidTestKotlin compileKyFdroidDebugAndroidTestKotlin
           resolveAndroidTestDependencies
@@ -58,6 +59,7 @@ jobs:
           checkExportedComponentsKrotriFdroidDebug checkExportedComponentsKyFdroidDebug
           checkExportedComponentsKrotriPlayRelease checkExportedComponentsKrotriGithubRelease
           checkExportedComponentsKrotriFdroidRelease checkExportedComponentsKyFdroidRelease
+          checkExportedComponentsKrotriGithubStaging
       - name: release verification scripts and hostile fixture tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
       - name: dependency verification metadata is unchanged
@@ -300,8 +302,8 @@ jobs:
           report=$(find app/build/outputs/androidTest-results -name 'TEST-*.xml' -print -quit)
           test -n "$report"
           grep -q 'name="org.kysecurity.drive.CertFloorDeviceTest"' "$report"
-          # Deliberately require all seven cases; update this count when the suite changes.
-          grep -q 'tests="7"' "$report"
+          # Deliberately require all eight cases; update this count when the suite changes.
+          grep -q 'tests="8"' "$report"
           # The root skipped attribute omits assumption failures in Android's nested XML.
           ! grep -Eq '<(skipped|failure|error)([[:space:]/>])' "$report"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -49,6 +49,7 @@ class SessionStoreTest {
         SessionStore.cached = null
         SessionStore.unkept.clear()
         SessionStore.begun = false
+        SessionStore.unrecorded = null
     }
 
     private fun assertNothingDeleted() {
@@ -65,6 +66,236 @@ class SessionStoreTest {
         assertFalse(sealed.exists())
         assertTrue(kept.all { it.exists() })
         assertEquals("open files are closed, the app lock stays", 1 to 0, closed to forgotten)
+    }
+
+    @Test
+    fun aSignInsKeysAndIdentityEndWithItsLink() {
+        val used = "${DeviceSigningKey.PREFIX}a"
+        val offered = "${DeviceSigningKey.PREFIX}b"
+        for (wipe in listOf(false, true)) {
+            keys.create(used)
+            val s = session.copy(token = "kyd_ro.1", keyAlias = used, org = "o1", deviceId = "d1")
+            store.signedIn(store.load()?.token, s)
+            store.saveIdentity(s.token, "identity".toByteArray())
+            keys.create(offered) // as the next sign-in does when it starts
+            store.keepSignIn(KeptSignIn(offered, "saved".toByteArray(), "leaf"))
+            SessionStore.cached = null
+            assertEquals(s, store.load())
+            assertEquals("identity", store.identity(s)?.decodeToString())
+            assertEquals(offered, store.keptSignIn()?.key)
+            assertFalse(File(sealed.parentFile, "identity").readText(Charsets.ISO_8859_1).contains("identity"))
+            assertEquals(Ending.DONE, store.revoke(s.token, wipe))
+            assertNull(store.identity(s))
+            assertNull(store.keptSignIn())
+            assertTrue(keys.held.keys.none { it in listOf(used, offered, "identity", "signin") })
+            assertTrue(sealed.parentFile!!.list()!!.none { it.startsWith("identity") || it.startsWith("signin") })
+            assertThrows(IOException::class.java) { store.saveIdentity(s.token, ByteArray(1)) }
+            assertThrows(IOException::class.java) { store.keepSignIn(KeptSignIn(offered)) }
+            assertThrows("a late sign-in undid it", IOException::class.java) { store.signedIn(null, s) }
+        }
+    }
+
+    @Test
+    fun aSignInReplacesOnlyTheLinkItBeganWith() {
+        val next = session.copy(token = "kyd_ro.2", keyAlias = "signing-2")
+        for (expected in listOf(null, "kyd_0")) {
+            assertThrows(IOException::class.java) { store.signedIn(expected, next) }
+            assertEquals(session, store.load())
+        }
+        assertNothingDeleted()
+        store.signedIn("kyd_1", next)
+        assertEquals(next, store.load())
+    }
+
+    @Test
+    fun aReplacedSignInLeavesNothingThatOpens() {
+        val (a, b, c) = listOf("a", "b", "c").map { DeviceSigningKey.PREFIX + it }.onEach(keys::create)
+        val first = session.copy(token = "kyd_ro.1", keyAlias = a, org = "o1", deviceId = "d1")
+        val next = first.copy(token = "kyd_ro.2", keyAlias = b)
+        store.signedIn("kyd_1", first)
+        store.saveIdentity(first.token, "identity".toByteArray())
+        assertEquals("only the session's own key stays", setOf(a), keys.held.keys.filter { it.startsWith(DeviceSigningKey.PREFIX) }.toSet())
+        listOf(b, c).forEach(keys::create)
+
+        // While the old identity can't be deleted, the old link stays.
+        keys.failDelete += "identity"
+        assertThrows(IOException::class.java) { store.signedIn(first.token, next) }
+        assertEquals(first, store.load())
+
+        // A replaced session opens nothing, even with its identity still there.
+        store.save(next, linking = true)
+        assertTrue(File(sealed.parentFile, "identity").exists())
+        assertNull(store.identity(first))
+        assertNull(store.identity(next))
+        store.save(first, linking = true)
+        assertEquals("identity", store.identity(first)?.decodeToString())
+
+        // A signing key that won't go is tried again by the next step.
+        store.keepSignIn(KeptSignIn(b))
+        assertEquals("a key nobody offers stayed", false, c in keys.held)
+        assertTrue("the offered key went", b in keys.held)
+        keys.failDelete += listOf(a)
+        SessionStore.cached = null
+        store.signedIn(first.token, next)
+        assertNull(store.keptSignIn())
+        store.saveIdentity(next.token, "newer".toByteArray())
+        assertFalse(a in keys.held)
+        assertEquals("newer", store.identity(next)?.decodeToString())
+    }
+
+    @Test
+    fun aCodeReplacesOnlyTheLinkItBeganWith() {
+        val byCode = session.copy(token = "kyd_2", keyAlias = "signing-2")
+        val signedIn = session.copy(token = "kyd_ro.1", keyAlias = "${DeviceSigningKey.PREFIX}a", org = "o1", deviceId = "d1")
+        keys.create(signedIn.keyAlias)
+        store.signedIn("kyd_1", signedIn)
+        store.saveIdentity(signedIn.token, "identity".toByteArray())
+        keys.create("signing-2")
+        for (expected in listOf(null, "kyd_1")) {
+            assertThrows(LinkChanged::class.java) { store.linked(expected, byCode) }
+            assertEquals(signedIn, store.load())
+            assertEquals("identity", store.identity(signedIn)?.decodeToString())
+        }
+        keys.delete("signing-2") // a wipe or a sign-in took it
+        assertThrows(LinkChanged::class.java) { store.linked(signedIn.token, byCode) }
+        assertEquals(signedIn, store.load())
+    }
+
+    @Test
+    fun aLinkWithACodeKeepsNothingOfAnEarlierSignIn() {
+        val (a, b) = listOf("a", "b").map { DeviceSigningKey.PREFIX + it }
+        val signedIn = session.copy(token = "kyd_ro.1", keyAlias = a, org = "o1", deviceId = "d1")
+        val byCode = session.copy(token = "kyd_2", keyAlias = "signing-2")
+        fun nothingLeft() {
+            assertTrue(keys.held.keys.none { it in listOf(a, b, "identity", "signin") })
+            assertTrue(sealed.parentFile!!.list()!!.none { it.startsWith("identity") || it.startsWith("signin") })
+        }
+        fun signIn() {
+            keys.create(a)
+            store.signedIn(store.load()?.token, signedIn)
+            store.saveIdentity(signedIn.token, "identity".toByteArray())
+            keys.create(b)
+            store.keepSignIn(KeptSignIn(b))
+            keys.create("signing-2")
+        }
+        signIn()
+        keys.failDelete += "identity"
+        assertThrows(IOException::class.java) { store.linked(signedIn.token, byCode) }
+        assertEquals("the last link stays while its identity does", signedIn, store.load())
+        store.linked(signedIn.token, byCode)
+        assertEquals(byCode, store.load())
+        nothingLeft()
+
+        // Whatever came to be there all the same ends with the link; a key just made for a new code stays.
+        for (wipe in listOf(false, true)) {
+            signIn()
+            store.save(byCode, linking = true)
+            keys.delete(a)
+            keys.create("${DeviceSigningKey.PREFIX}new")
+            assertEquals(Ending.DONE, store.revoke("kyd_2", wipe))
+            nothingLeft()
+            assertEquals(!wipe, "${DeviceSigningKey.PREFIX}new" in keys.held)
+        }
+    }
+
+    @Test
+    fun aRevocationTheStorageCannotRecordIsNotForgotten() {
+        val dir = sealed.parentFile!!
+        val inTheWay = File(dir, "revoked.tmp/child")
+        for (wipe in listOf(false, true)) {
+            store.save(session, linking = true)
+            // About this link: carried out once the session can be read.
+            SessionStore.cached = null
+            inTheWay.mkdirs()
+            keys.busy = true
+            assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe))
+            assertFalse(File(dir, "revoked").exists())
+            assertNull(store.load())
+            keys.busy = false
+            assertNull("wipe: $wipe", store.load())
+            assertFalse(sealed.exists())
+            inTheWay.parentFile!!.deleteRecursively()
+
+            // Recorded as soon as the storage takes it, so that it outlives the app.
+            store.save(session, linking = true)
+            SessionStore.cached = null
+            inTheWay.mkdirs()
+            keys.busy = true
+            store.revoke("kyd_1", wipe)
+            inTheWay.parentFile!!.deleteRecursively()
+            assertNull(store.load())
+            restart()
+            keys.busy = false
+            assertNull("wipe: $wipe", store.load())
+            assertFalse(sealed.exists())
+
+            // About an earlier link: dropped.
+            store.save(session, linking = true)
+            SessionStore.cached = null
+            inTheWay.mkdirs()
+            keys.busy = true
+            store.revoke("kyd_0", wipe)
+            keys.busy = false
+            repeat(2) { assertEquals(session, store.load()) }
+            inTheWay.parentFile!!.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aNewLinkNeverReplacesOneWhoseRevocationIsOpen() {
+        val dir = sealed.parentFile!!
+        val next = session.copy(token = "kyd_2", keyAlias = "signing-2")
+        for (stored in listOf(true, false)) {
+            listOf("signing-1", "signing-2").forEach { keys.create(it) }
+            store.save(session, linking = true)
+            SessionStore.cached = null
+            val inTheWay = File(dir, "revoked.tmp/child")
+            if (!stored) inTheWay.mkdirs()
+            keys.unusable = true
+            assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe = true))
+            val before = sealed.readBytes().toList()
+            assertNull(store.load())
+            assertTrue(store.unfinished)
+            assertThrows(UnfinishedWipe::class.java) { store.save(next, linking = true) }
+            val identity = File(dir, "identity").apply { writeText("x") }
+            assertThrows(UnfinishedWipe::class.java) { store.signedIn(null, next) }
+            assertTrue("a refused sign-in deletes nothing", identity.exists())
+            assertEquals(before, sealed.readBytes().toList())
+            keys.unusable = false
+            // Also once it can be read, until a load has carried it out.
+            assertThrows(UnfinishedWipe::class.java) { store.save(next, linking = true) }
+            assertNull(store.load())
+            assertFalse("stored: $stored", kept.any { it.exists() } || sealed.exists() || store.unfinished)
+            inTheWay.parentFile!!.deleteRecursively()
+            keys.create("signing-2")
+            store.save(next, linking = true)
+            assertEquals(next, store.load())
+            assertEquals(Ending.DONE, store.revoke("kyd_2", wipe = false))
+            kept.forEach { it.writeText("x") }
+        }
+    }
+
+    @Test
+    fun aRevocationOfAnEarlierLinkHoldsNoNewLinkBack() {
+        SessionStore.cached = null
+        keys.busy = true
+        store.revoke("kyd_0", wipe = true)
+        assertTrue(store.unfinished)
+        keys.busy = false
+        assertFalse(store.unfinished)
+        store.save(session.copy(token = "kyd_2"), linking = true)
+        assertEquals("kyd_2", store.load()?.token)
+        assertTrue(kept.all { it.exists() })
+    }
+
+    @Test
+    fun aRecordThatCannotBeReadGivesNoSession() {
+        val record = File(sealed.parentFile, "revoked").apply { mkdir() } // reading it fails
+        assertNull(store.load())
+        assertThrows(UnfinishedWipe::class.java) { store.save(session, linking = true) }
+        assertNothingDeleted()
+        record.delete()
+        assertEquals(session, store.load())
     }
 
     @Test
@@ -251,6 +482,7 @@ class SessionStoreTest {
     private fun restart() {
         SessionStore.cached = null
         SessionStore.begun = false
+        SessionStore.unrecorded = null
     }
 
     /** Whether [dir] now refuses new, renamed and deleted files. Not for root. */

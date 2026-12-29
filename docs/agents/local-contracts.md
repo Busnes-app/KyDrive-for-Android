@@ -12,12 +12,12 @@
   Light/Dark and Ky launcher icons in `app/src/main/res/`, `"Built on Ky Technologies."`). Strings that
   name the product take `brand_name` as `%1$s` via `Context.branded`, and layouts never show formatted
   strings directly (`SourceRulesTest`). The package ID (`org.kysecurity.drive`, shared by all four
-  variants), Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
+  variants; the `staging` build type, `krotriGithub` only, adds `.github.staging` and has its own origins), Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
 - Linking is by QR code (`kydrive://link?srv=<origin>&code=<code>`, optionally with `&pin=`)
   on Ky (`kyFdroid`) builds, redeemed with `POST /api/devices/token`,
   `grant=qr&code=&name=&platform=android`. On Krotri (`krotriPlay`, `krotriGithub`, `krotriFdroid`) builds, the unlinked screen adds
-  browser sign-in (**Sign in with Krotri Account** -> `https://drive.krotri.app/api/sso/kysignon/login`,
-  no server address field, standalone without Krotri Auth), **Enter pairing code** (`core/ReviewPairing.kt`
+  **Sign in with Krotri Account** (no server address field, standalone without Krotri Auth; see below; it
+  opens `https://drive.krotri.app/api/sso/kysignon/login` instead when the server offers no such sign-in, or the phone was linked with a code), **Enter pairing code** (`core/ReviewPairing.kt`
   + `Api.exchangeReviewCode`, routing `KR-` 100+-bit Crockford review codes exclusively to compiled-in
   `https://id.demo.krotri.app/review/pair`, requiring returned `origin` and `kydrive://link` payload
   to match `https://drive.demo.krotri.app`, failing closed on malformed `KR-` codes, refusing normal
@@ -25,6 +25,15 @@
   offline in-memory **Try demo** (`DemoDrive.kt` / `DemoMode`, zero network/disk/Keystore writes,
   **Exit demo** in Settings). Ky builds leave `HOSTED_SERVER`, `REVIEW_PAIR_URL` and `REVIEW_APP_ORIGIN`
   empty and keep their sign-in screen unchanged.
+- `SignInFlow` signs in with an account; `HostedSignIn` runs it outside any screen, one step at a time.
+  - The page opens only in a browser `Browsers` lists by package and signing certificate, and only once Android verified this app for the server's
+    links: the answer carries the account's keyring. The Go library checks the page, the link and the identity handed over.
+  - Any app can send `SignInCallbackActivity` a link. One that isn't the answer to the waiting sign-in changes nothing; a link counts once.
+  - A new link replaces the old one before anything else is asked with it, and only while the old session is still the stored one, so an unlink
+    or a wipe in between wins. What can't be stored is unlinked again. The key a lost answer may have left at the server is offered again.
+  - These tokens (`kyd_ro.`) only read. The vault identity is sealed with its own key, needs an unlocked phone, and belongs to one token.
+    It opens only for the stored session, and a renewal deletes it before it stores the next one, or stops.
+  - `sign_in_again` (`Verdict.SIGN_IN`) pauses and asks for a sign-in; it deletes nothing, and the hourly check goes on.
 - The `kyd_` device token is encrypted under a non-exportable Android Keystore AES-GCM key,
   stored in `noBackupFilesDir`. It is never logged, put in a URL or shown.
 - Every token request is signed (owner, 2026-11-16): `DeviceSigningKey` makes a P-256
@@ -37,11 +46,16 @@
 - No server answer deletes keys, files or the link except a confirmed revocation (owner,
   2026-12-22). `Api.judge` (`core/Verdict.kt`) decides: `device_revoked` with a boolean `wipe`
   counts only when a second route (`GET /api/drive/device`, or `GET /api/drive/workspaces` when
-  the device route answered first) says the same. That route overrules the revocation only with its
+  the device route answered first) says the same. A read-only link (`kyd_ro.`) needs it from both
+  `GET /api/drive/device` and `GET /api/vault/account`, wherever it was met first. That route overrules the revocation only with its
   own well-formed answer; any other `200` pauses. An answer about an earlier link of this phone
   touches nothing and says so (`Verdict.STALE`). `wipe: true` erases everything
   (`SessionStore.wipe`); `wipe: false` deletes only the signing key, the session and its key, in
-  that order. The revocation is recorded first (`revoked`: a hash of the token and the wipe flag).
+  that order. The revocation is recorded first (`revoked`: a hash of the token and the wipe flag),
+  synced to the disk; while that fails it is held in memory and every `load` tries again.
+  No new link replaces a session while such a revocation may be about it (`SessionStore.unfinished`).
+  A link made with a code replaces only the session it began with and takes an earlier sign-in's
+  vault identity away before it is stored (`SessionStore.linked`, as `signedIn` does for a sign-in).
   Until all of it is carried out, also while the session can't be read, `load` gives no session and
   goes on with it, and the app says that the clean-up isn't finished (`Ending`), never "unlinked".
   KyDrive's own `403` with the JSON `code` `org_not_active` (`Verdict.INACTIVE`) pauses access too and

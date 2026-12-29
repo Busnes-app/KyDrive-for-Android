@@ -78,7 +78,7 @@ class VerdictTest {
 
     @Test
     fun anAnswerAboutAnEarlierLinkIsNeverReportedAsAboutThisOne() {
-        val aboutThePhone = setOf(Verdict.PAUSED, Verdict.CLOCK, Verdict.INACTIVE, Verdict.UNLINKED, Verdict.WIPE)
+        val aboutThePhone = setOf(Verdict.PAUSED, Verdict.CLOCK, Verdict.INACTIVE, Verdict.SIGN_IN, Verdict.UNLINKED, Verdict.WIPE)
         val clock = OutageClock({ null }, { error("an earlier link started an outage") }, { PhoneTime(1_000L, 7) })
         for (v in Verdict.entries) {
             for (unfinished in listOf(false, true)) {
@@ -129,6 +129,8 @@ class VerdictTest {
             (401 to "<html>") to Verdict.PAUSED,
             (401 to CLOCK) to Verdict.CLOCK,
             (403 to CLOCK) to Verdict.OTHER,
+            (401 to """{"error":"sign_in_again"}""") to Verdict.SIGN_IN,
+            (403 to """{"error":"sign_in_again"}""") to Verdict.OTHER,
             (403 to REVOKED_WIPE) to Verdict.OTHER,
             (403 to STOPPED) to Verdict.INACTIVE,
             (403 to """{"error":"org_not_active"}""") to Verdict.OTHER,

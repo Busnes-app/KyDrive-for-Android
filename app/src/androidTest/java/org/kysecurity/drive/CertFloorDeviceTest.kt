@@ -11,6 +11,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.drive.core.Api
+import org.kysecurity.drive.core.ApiError
 import org.kysecurity.drive.core.MemoryPins
 import org.kysecurity.drive.core.PinStore
 import org.kysecurity.drive.core.TlsPin
@@ -96,6 +97,16 @@ class CertFloorDeviceTest {
         assertEquals(emptyList<String>(), server!!.requests)
     }
 
+    /** Desktop Java drops this text, so only a device shows that a refused body still says why. */
+    @Test
+    fun aRefusedPostStillSaysWhy() {
+        val running = FixtureServer("strong").also { server = it }
+        running.answer = "401 Unauthorized" to """{"error":"device_key"}"""
+        val refusal = assertThrows(ApiError::class.java) { driveApi(running.origin).redeem(CODE, "Ana's Pixel") }
+        assertEquals(401 to "device_key", refusal.status to refusal.code)
+        assertEquals("sent once", 1, running.requests.size)
+    }
+
     @Test
     fun anRsaKeyBelowTheFloorIsRefusedBeforeTheRequest() = refused("rsa2047")
 
@@ -126,6 +137,9 @@ class CertFloorDeviceTest {
     /** An HTTPS server on loopback presenting one fixture chain, recording what it is asked. */
     private inner class FixtureServer(leaf: String, vararg issuers: String) : Closeable {
         val requests = CopyOnWriteArrayList<String>()
+
+        @Volatile
+        var answer = "200 OK" to """{"token":"kyd_abc","user_id":"u1","user":"ana"}"""
         private val socket: SSLServerSocket
 
         init {
@@ -164,9 +178,9 @@ class CertFloorDeviceTest {
                     }
                 }
                 repeat(length) { reader.read() }
-                val body = """{"token":"kyd_abc","user_id":"u1","user":"ana"}"""
+                val (status, body) = answer
                 it.getOutputStream().write(
-                    ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+                    ("HTTP/1.1 $status\r\nContent-Type: application/json\r\n" +
                         "Content-Length: ${body.length}\r\nConnection: close\r\n\r\n$body").toByteArray(),
                 )
             }

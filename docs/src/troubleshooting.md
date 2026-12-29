@@ -7,9 +7,16 @@
 | That is not a Krotri Drive link code | Scan the server's phone-link QR code, not a browser sign-in, desktop link or file-share QR code |
 | Code was already used or expired | Generate a fresh code and scan within two minutes |
 | Signed out, or access is paused | Nothing was deleted. Tap **Try again**, or open the app again once the server is reachable. If **Signed out** stays, link again with a new code for the same account |
+| Sign in again | Your sign-in has ended, at the latest 24 hours after it began. Nothing was deleted. Tap the sign-in button |
+| Signing in needs Chrome or Firefox | Install or enable one of them. If your default browser is one of the two, the app uses that one |
+| Your account has no encryption key yet | Open Krotri Drive in the browser once and finish its setup, then sign in on the phone again |
+| The encryption key isn't the one the server has for your account | Nothing was opened. Sign in again. If it stays, contact support |
+| Your account has reached its limit of linked phones | Remove one you no longer use under **Settings → Phones & apps** in the web app |
 | Check this phone's clock | The clocks of the phone and the server are more than 5 minutes apart. Nothing was deleted. Turn on automatic date and time in Android's settings, then tap **Try again**. If the phone's time is right, ask the operator to check the server's |
 | Your organization isn't active right now | Nothing was deleted, and your files open again when it is active. Tap **Try again** then. An upload that was under way has to be started again |
 | Phone holds another account's files | Unlink in Settings before switching account or server |
+| Still deleting its earlier data | An earlier link ended and its data isn't all deleted yet. Close the app, open it again, then link or sign in. If the message stays, clear the app's storage in Android's settings: that deletes everything the app keeps on the phone, unfinished uploads included |
+| Something else changed this phone's link | A sign-in finished, or the link ended, while the code was being used. The app shows the link that is there now. Scan a new code only if you still need one |
 | Could not reach the server | Check Wi-Fi/mobile data, LAN/VPN requirements, DNS and the exact HTTPS hostname |
 | Phone does not trust the certificate | Ask the operator to check validity dates, hostname and complete certificate chain to Android system CAs; the app also enforces its certificate-strength policy |
 | Server could not prove it is the same server | Check the hostname and contact the operator; certificate rollover needs the server identity key and a fresh signed statement. Link again only after confirming the server |

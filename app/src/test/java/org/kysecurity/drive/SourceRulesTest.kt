@@ -34,6 +34,12 @@ class SourceRulesTest {
                 (name == "SecureCaptureActivity" && Regex("""secureWindow\(window\)\s*super\.onCreate""").containsMatchIn(text))
             assertTrue("$name must extend SecureActivity", secure)
         }
+        // What the brands add: only the link that ends a sign-in, which shows nothing and secures its window.
+        val added = listOf("krotri", "ky", "play", "github", "fdroid").map { File("src/$it/AndroidManifest.xml") }.filter { it.exists() }
+            .flatMap { f -> Regex("""<activity\s[^>]*android:name="([^"]+)"""").findAll(f.readText()).map { it.groupValues[1] } }
+        assertEquals(listOf(".SignInCallbackActivity"), added)
+        val callback = sources.single { it.name == "SignInCallbackActivity.kt" }.readText()
+        assertTrue("secureWindow(window)" in callback && "setContentView" !in callback)
         // Only SecureActivity itself may extend the AppCompat base directly.
         val direct = sources.filter { Regex(""":\s*AppCompatActivity\(\)""").containsMatchIn(it.readText()) }.map { it.name }
         assertEquals(listOf("SecureActivity.kt"), direct)
@@ -48,10 +54,13 @@ class SourceRulesTest {
         assertEquals(listOf("Work.kt"), makers)
     }
 
+    /** Only krotriGithub has a build for the staging servers. */
+    private val staging = BuildConfig.BUILD_TYPE == "staging"
+
     @Test
     fun productNameComesFromTheBrandConfig() {
         // Gradle generates brand_name, app_name and operator_line per brand from brand-build*.json.
-        assertEquals("org.kysecurity.drive", BuildConfig.APPLICATION_ID)
+        assertEquals("org.kysecurity.drive" + if (staging) ".github.staging" else "", BuildConfig.APPLICATION_ID)
         assertEquals(BuildConfig.FLAVOR_brand, BuildConfig.BRAND_PROFILE)
         assertTrue(
             "unexpected flavor combination: ${BuildConfig.FLAVOR}",
@@ -109,6 +118,7 @@ class SourceRulesTest {
     fun eulaAndHostedConfigOnlyInKrotriBuilds() {
         val urls = listOf(
             BuildConfig.HOSTED_SERVER,
+            BuildConfig.IDENTITY_ORIGIN,
             BuildConfig.REVIEW_PAIR_URL,
             BuildConfig.REVIEW_APP_ORIGIN,
             BuildConfig.EULA_URL,
@@ -117,7 +127,8 @@ class SourceRulesTest {
         if (BuildConfig.BRAND_PROFILE == "krotri") {
             assertEquals(
                 listOf(
-                    "https://drive.krotri.app",
+                    if (staging) "https://drive.staging.krotri.app" else "https://drive.krotri.app",
+                    if (staging) "https://id.staging.krotri.app" else "https://id.krotri.app",
                     "https://id.demo.krotri.app/review/pair",
                     "https://drive.demo.krotri.app",
                     "https://krotri.com/eula.html",
@@ -127,7 +138,7 @@ class SourceRulesTest {
             )
             assertEquals("Krotri Account", BuildConfig.ACCOUNT_NAME)
         } else {
-            assertEquals(listOf("", "", "", "", "https://busnes.app/privacy.html"), urls)
+            assertEquals(listOf("", "", "", "", "", "https://busnes.app/privacy.html"), urls)
             assertEquals("KyIdentity", BuildConfig.ACCOUNT_NAME)
         }
     }

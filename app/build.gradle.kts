@@ -44,6 +44,9 @@ fun brandDefaultThemePair(brand: Map<String, Any>, profile: String): String {
     }
 }
 
+val hostedHost = "drive.krotri.app"
+val stagingHost = "drive.staging.krotri.app"
+
 val kyBrand = loadBrand("brand-build.json")
 val krotriBrand = loadBrand("brand-build-krotri.json")
 
@@ -60,7 +63,10 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
     buildConfigField("String", "DEFAULT_THEME_PAIR", "\"$defaultThemePair\"")
     // Krotri's hosted origin, legal pages and store-review pairing endpoint; Ky builds have none.
     val krotri = profile == "krotri"
-    buildConfigField("String", "HOSTED_SERVER", if (krotri) "\"https://drive.krotri.app\"" else "\"\"")
+    buildConfigField("String", "HOSTED_SERVER", if (krotri) "\"https://$hostedHost\"" else "\"\"")
+    // Where a sign-in's page must be, and the host whose link ends it (src/krotri/AndroidManifest.xml).
+    buildConfigField("String", "IDENTITY_ORIGIN", if (krotri) "\"https://id.krotri.app\"" else "\"\"")
+    if (krotri) manifestPlaceholders["signInHost"] = hostedHost
     buildConfigField("String", "REVIEW_PAIR_URL", if (krotri) "\"https://id.demo.krotri.app/review/pair\"" else "\"\"")
     buildConfigField("String", "REVIEW_APP_ORIGIN", if (krotri) "\"https://drive.demo.krotri.app\"" else "\"\"")
     buildConfigField("String", "EULA_URL", if (krotri) "\"https://krotri.com/eula.html\"" else "\"\"")
@@ -74,6 +80,7 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
 
 // Every exported component is reachable by any app on the device. The merged manifest must
 // export exactly these; checkExportedComponents<Variant> fails on anything else.
+val signInCallback = "org.kysecurity.drive.SignInCallbackActivity" // Krotri only: the link that ends a sign-in
 val allowedExportedComponents = setOf(
     "org.kysecurity.drive.MainActivity", // launcher
     // Third-party; callers need the platform DUMP permission.
@@ -155,6 +162,15 @@ android {
             // Screenshot capture only: ./gradlew :app:assembleDebug -PallowScreenshots=true
             val allowScreenshots = project.findProperty("allowScreenshots") == "true"
             buildConfigField("boolean", "ALLOW_SCREENSHOTS", allowScreenshots.toString())
+        }
+        // A debug build for the staging servers, krotriGithub only. It installs next to the released
+        // app. A sign-in comes back to it only when it is signed with the key those servers name.
+        create("staging") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".github.staging"
+            buildConfigField("String", "HOSTED_SERVER", "\"https://$stagingHost\"")
+            buildConfigField("String", "IDENTITY_ORIGIN", "\"https://id.staging.krotri.app\"")
+            manifestPlaceholders["signInHost"] = stagingHost
         }
         release {
             isMinifyEnabled = true
@@ -294,8 +310,14 @@ dependencies {
 androidComponents.beforeVariants { variantBuilder ->
     val brand = variantBuilder.productFlavors.firstOrNull { it.first == "brand" }?.second
     val channel = variantBuilder.productFlavors.firstOrNull { it.first == "channel" }?.second
-    if (brand == "ky" && channel != "fdroid") {
+    val staging = variantBuilder.buildType == "staging"
+    if ((brand == "ky" && channel != "fdroid") || (staging && (brand != "krotri" || channel != "github"))) {
         variantBuilder.enable = false
+    }
+    // The unit tests check the origins this build carries.
+    if (staging) {
+        (variantBuilder as com.android.build.api.variant.HasHostTestsBuilder)
+            .hostTests[com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
     }
 }
 
@@ -369,7 +391,12 @@ androidComponents.onVariants(androidComponents.selector().withFlavor("brand" to 
 
 androidComponents.onVariants { variant ->
     val mergedManifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
-    val allowed = allowedExportedComponents
+    val krotri = variant.productFlavors.any { it.second == "krotri" }
+    val allowed = if (krotri) allowedExportedComponents + signInCallback else allowedExportedComponents
+    // The link that ends a sign-in belongs to this build's own server, and only staging has another package name.
+    val staging = variant.buildType == "staging"
+    val expectedHosts = if (krotri) listOf(if (staging) stagingHost else hostedHost) else emptyList()
+    val expectedPackage = "org.kysecurity.drive" + if (staging) ".github.staging" else ""
     val gate = tasks.register("checkExportedComponents${variant.name.replaceFirstChar { it.uppercase() }}") {
         group = "verification"
         description = "Fails if the merged manifest exports a component outside the allowlist."
@@ -381,11 +408,13 @@ androidComponents.onVariants { variant ->
                 .newDocumentBuilder()
                 .parse(mergedManifest.get().asFile)
                 .documentElement
+            fun elements(tag: String) = root.getElementsByTagName(tag).let { n -> (0 until n.length).map { n.item(it) as org.w3c.dom.Element } }
+            val packageName = root.getAttribute("package")
+            if (packageName != expectedPackage) throw GradleException("Expected package $expectedPackage, got $packageName.")
+            val hosts = elements("data").map { it.getAttributeNS(ns, "host") }.filter { it.isNotEmpty() }
+            if (hosts != expectedHosts) throw GradleException("Links must open only $expectedHosts, got $hosts.")
             val exported = listOf("activity", "activity-alias", "service", "receiver", "provider")
-                .flatMap { tag ->
-                    val nodes = root.getElementsByTagName(tag)
-                    (0 until nodes.length).map { nodes.item(it) as org.w3c.dom.Element }
-                }
+                .flatMap(::elements)
                 .filter { it.getAttributeNS(ns, "exported") == "true" }
                 .map { it.getAttributeNS(ns, "name") }
                 .toSortedSet()

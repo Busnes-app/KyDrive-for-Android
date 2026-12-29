@@ -9,9 +9,12 @@
   stays as it is. The phone remembers what it has seen as encrypted until it is erased or unlinked in Settings.
   Readable workspaces work as before; the app asks the server two short questions more before it
   opens a folder or changes something.
-- Krotri Drive now contains the library that opens encrypted workspaces, built from source. Nothing in the
-  app uses it yet. The app is about 6 MB larger, and its release builds run on 64-bit ARM phones only.
+- Krotri Drive now contains the library that opens encrypted workspaces, built from source. So far
+  only the sign-in uses it. The app is about 6 MB larger, and its release builds run on 64-bit ARM phones only.
   KyDrive on F-Droid is unchanged.
+- Krotri Drive can sign in with a Krotri Account in the browser, without a second screen and a code,
+  once the server offers it. The phone then only reads, and signs in again after 24 hours at the latest.
+  Encrypted files still open in the browser only.
 - When the phone's clock is wrong, the app says so instead of "Signed out". A refused upload says
   whether the workspace is full or the file is too large, when the server names the reason. A part of
   an upload that took too long is sent again. A list too long for the app no longer looks like a lost connection.

@@ -23,6 +23,9 @@ class ApiError(val status: Int, val code: String, val wipe: Boolean?, val path: 
     /** The request's date is too far from the server's clock. It says nothing about the link. */
     val clockOff: Boolean get() = status == 401 && code == "device_clock"
 
+    /** Only the sign-in is over: the link stands, and the person signs in once more. */
+    val signInAgain: Boolean get() = status == 401 && code == "sign_in_again"
+
     /** KyDrive's own answer that the person's organization is stopped for now. It ends nothing. */
     val inactive: Boolean get() = status == 403 && reason == "org_not_active"
 }
@@ -53,6 +56,11 @@ class Api(
     private val pins: PinStore = MemoryPins(),
     private val tls: Tls? = null,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    /**
+     * Sends a body once, without a copy that the platform could send again by itself. Only JVM tests
+     * turn it off: desktop Java drops the text of a 401 to a streamed body, Android keeps it.
+     */
+    private val streamed: Boolean = true,
 ) {
 
     /** Redeems a scanned phone code, enrolling [key] when there is one. A used or expired code is a 400. */
@@ -74,11 +82,19 @@ class Api(
     internal fun accepted(): Boolean = runCatching { account() }.isSuccess
 
     /**
-     * What a read of another route than [asked] throws, or null when the server accepts this device.
-     * A `200` counts only with the answer that route gives; anything else throws too.
+     * Asks the routes that must confirm a revocation met on [asked]: what each read throws, or null
+     * where the server accepts this device. A `200` counts only with the answer that route gives;
+     * anything else throws too.
      */
-    internal fun probe(asked: String): Throwable? =
-        runCatching { if (asked == DEVICE) Drive(this, MemoryMarks()).workspaces() else account() }.exceptionOrNull()
+    internal fun probe(asked: String): List<Throwable?> {
+        val reads: List<() -> Any> = when {
+            // Only these two tell a read-only link of its end however old its sign-in is, so both must say it.
+            readOnly(token) -> listOf(DEVICE to { account() }, VAULT_ACCOUNT to { vaultAccount() }).filter { it.first != asked }.map { it.second }
+            asked != DEVICE -> listOf { account() }
+            else -> listOf { Drive(this, MemoryMarks()).workspaces() }
+        }
+        return reads.map { runCatching(it).exceptionOrNull() }
+    }
 
     /** Revokes this device on the server. Already revoked counts as done. */
     fun unlink() {
@@ -189,7 +205,7 @@ class Api(
             }
             if (body != null) {
                 conn.doOutput = true
-                conn.setFixedLengthStreamingMode(len)
+                if (streamed) conn.setFixedLengthStreamingMode(len)
                 conn.outputStream.use { it.write(body, off, len) }
             }
             conn.responseCode

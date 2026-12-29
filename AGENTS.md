@@ -131,7 +131,7 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
 - **Play upload:** the last job of `release.yml`, `publish-play`, sends the signed bundle to Play's
   internal track as a draft, which somebody rolls out in the console. Without
   `PLAY_SERVICE_ACCOUNT_JSON` in the `release` environment it only warns.
-- CI runs `./gradlew testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug compileKrotriPlayDebugAndroidTestKotlin compileKyFdroidDebugAndroidTestKotlin resolveAndroidTestDependencies checkExportedComponents{KrotriPlay,KrotriGithub,KrotriFdroid,KyFdroid}{Debug,Release}` plus `python3 -m unittest discover -s scripts -p 'test_*.py' -v` (shared `scripts/release_verify.py` SHA-256 guard, `release.yml` parity, and hostile fixtures) in `ci-unit-tests` (warming the UTP/androidTest dependency cache for read-only emulator jobs) and `./gradlew :app:assembleRelease -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease -x lintVitalKrotriFdroidRelease -x lintVitalKyFdroidRelease` plus canonical ZIP and fixture checks in `ci-release-build` (full lint already runs in `ci-unit-tests`). `SourceRulesTest` checks the rules above that a reviewer would
+- CI runs `./gradlew testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest testKrotriGithubStagingUnitTest lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug compileKrotriPlayDebugAndroidTestKotlin compileKyFdroidDebugAndroidTestKotlin resolveAndroidTestDependencies checkExportedComponents{KrotriPlay,KrotriGithub,KrotriFdroid,KyFdroid}{Debug,Release} checkExportedComponentsKrotriGithubStaging` plus `python3 -m unittest discover -s scripts -p 'test_*.py' -v` (shared `scripts/release_verify.py` SHA-256 guard, `release.yml` parity, and hostile fixtures) in `ci-unit-tests` (warming the UTP/androidTest dependency cache for read-only emulator jobs) and `./gradlew :app:assembleRelease -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease -x lintVitalKrotriFdroidRelease -x lintVitalKyFdroidRelease` plus canonical ZIP and fixture checks in `ci-release-build` (full lint already runs in `ci-unit-tests`). `SourceRulesTest` checks the rules above that a reviewer would
   otherwise have to remember: no logging, every activity extends `SecureActivity` (zxing's
   scanner calls `secureWindow` instead), `core` has no Android imports, and the backup and
   TLS settings in the manifest and `res/xml`.
@@ -161,13 +161,15 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
 - `EncryptedTest` records every byte sent while each call on files meets an encrypted workspace or
   server, with marked names and content, and fails for a new `Drive` call that takes no
   `PlainWorkspace`; `EncryptedRulesTest` keeps `Session.drive` and `Drive.plain` the only ways in.
+- `NativeSignInTest` and `SignInFlowTest` replay `app/src/test/resources/signin/answers.json`, recorded from the real server code; record
+  a changed route again, never write a body by hand. `GoCoreTest` covers the library's half on a device.
 - `PinnedTlsTest` runs `Api` against a local HTTPS server whose CA only the test trusts and
   proves a wrong leaf fails the handshake with nothing sent, and the rollover rules end to end.
 - `checkGoCorePin` fails unless the Go library was built from the committed `gocore/kydrive-server` commit; packaging a
   Krotri APK or bundle runs it. `ci-release-build` fails unless it is in Krotri APKs only, `arm64-v8a`, with 16 KB segments. `FloorsStoreTest` covers the
   safety record, `ErasePreferencesTest` the PIN and settings after an erase; `GoCoreTest` runs the library over a real Keystore in `ci-lock-recreation`.
 - `checkExportedComponents<Variant>` fails unless the merged manifest exports exactly
-  `allowedExportedComponents` in `app/build.gradle.kts`.
+  `allowedExportedComponents` in `app/build.gradle.kts` (plus the sign-in's callback on Krotri), has the expected package name and takes links of its own server only.
 - A new or bumped dependency means regenerating `gradle/verification-metadata.xml` with
   `--write-verification-metadata sha256` in its own commit. CI fails if it changes.
   Generate against an empty Gradle home (`-g <new dir>`) and the full CI task list: a warm

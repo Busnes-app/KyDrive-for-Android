@@ -8,6 +8,7 @@ the app's local session and are not removed by any of them.
 | Ordinary invalid/expired token | Shows signed out, deletes nothing and tries again each time the app opens; retains the account binding | Server files and the server's device record |
 | Server cannot be reached or has a fault | Deletes nothing; after 24 hours, or a restart of the phone meanwhile, access pauses until it answers | Everything |
 | The clocks of the phone and the server are more than 5 minutes apart | Deletes nothing; access pauses until they agree again | Everything |
+| Your sign-in with an account has ended | Deletes nothing; asks you to sign in again, and still asks the server whether this phone was revoked | Everything |
 | Your organization isn't active right now | Deletes nothing; access pauses until it is active again | Everything |
 | Server revokes this device and asks for an erase | Asks the server a second time, then erases all local keys and data | Server files; server manages the revoked record |
 | Server revokes this device without an erase | Asks the server a second time, then deletes only the session and its keys; the app lock stays | Server files; server manages the revoked record |
@@ -36,6 +37,14 @@ data unreadable. The app lock, its PIN and your display settings go too. A wipe 
 something goes on each time you open the app. Until it is finished, the app shows nothing and can't
 be linked again.
 It does not delete your server workspace or files you saved through Android's picker.
+
+On a phone that signed in with an account, the button is called **Sign out** and does the same.
+
+One small record stays after unlinking, signing out and every erase: which versions of your encrypted workspaces this
+phone has already seen. With it, the app can notice a server that later shows an older version. It is
+encrypted and holds no files, passwords or keys, and its name doesn't tell the account. Uninstalling the app
+or clearing its storage in Android's settings removes it. An app version that never opened an encrypted
+workspace has not written one.
 
 ## Revoke a lost phone
 

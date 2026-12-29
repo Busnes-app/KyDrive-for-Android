@@ -23,6 +23,10 @@ test instances never communicate with production push relays.
 
 Branding (`brand`: `krotri` / `ky`) and channel (`channel`: `play` / `github` / `fdroid`) produce four valid variants: `krotriPlay`, `krotriGithub`, `krotriFdroid`, and `kyFdroid` (`kyPlay` and `kyGithub` are disabled). All four share application ID `org.kysecurity.drive`.
 
+`assembleKrotriGithubStaging` builds the app for Krotri's staging servers, as
+`org.kysecurity.drive.github.staging` beside the released one. A sign-in returns to it only when it is
+signed with the key those servers name; a local build isn't.
+
 From the repository root:
 
 ```sh

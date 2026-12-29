@@ -2,7 +2,37 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- A sign-in opens in one of these browsers only (Browsers), and asks which one is the default. -->
+    <queries>
+        <package android:name="com.android.chrome" />
+        <package android:name="org.mozilla.firefox" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:roundIcon="@mipmap/ic_launcher_round"
-        tools:replace="android:roundIcon" />
+        tools:replace="android:roundIcon">
+
+        <!-- The end of a sign-in with an account. -->
+        <activity
+            android:name=".SignInCallbackActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${signInHost}" />
+                <data android:path="/auth/android/callback" />
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>

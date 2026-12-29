@@ -1,6 +1,7 @@
 package org.kysecurity.drive
 
 import android.content.Context
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.After
@@ -53,6 +54,38 @@ class GoCoreTest {
             signIn.close()
         }
         assertThrows(Exception::class.java) { Vaultmobile.newSignIn("{}".toByteArray()) }
+    }
+
+    /** What the app does around the browser, up to the server's answer: the app may be stopped in between. */
+    @Test
+    fun aSignInGoesOnAfterARestart() {
+        val redirect = "https://drive.example/auth/android/callback"
+        val trust = SignInTrust("https://id.example", "kydrive", redirect)
+        val kind = checkNotNull(browserSignIns)
+        val begun = kind.start(trust)
+        fun page(key: String) = Uri.parse("https://id.example/authorize").buildUpon().apply {
+            for ((name, value) in listOf(
+                "response_type" to "code", "client_id" to "kydrive", "redirect_uri" to redirect, "scope" to "openid", "state" to "state-1",
+                "nonce" to "nonce-1", "code_challenge" to begun.challenge, "code_challenge_method" to "S256", "keyring_pk" to key,
+            )) appendQueryParameter(name, value)
+        }.build().toString()
+        val other = kind.start(trust)
+        assertEquals("invalid_authorize_url", assertThrows(SignInRefused::class.java) { begun.authorize(page(other.publicKey)) }.code)
+        other.close()
+        begun.authorize(page(begun.publicKey))
+        val saved = begun.save()
+        val key = begun.publicKey
+        begun.close()
+
+        val restored = kind.restore(trust, saved)
+        assertEquals(key, restored.publicKey)
+        assertFalse(restored.land("$redirect?code=code-1&state=another").mine)
+        val denied = kind.restore(trust, saved).land("$redirect?error=access_denied&state=state-1")
+        assertTrue(denied.mine)
+        assertEquals("access_denied", denied.error)
+        assertEquals("", denied.code)
+        restored.close()
+        assertThrows(SignInRefused::class.java) { kind.restore(trust, "{}".toByteArray()) }
     }
 
     @Test
