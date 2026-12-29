@@ -28,8 +28,8 @@ import java.util.concurrent.Executors
  * Hands a file to the app the user opens it in, without a readable copy on disk. Reads of a plain file go to
  * the server as ranges pinned to the listed version (If-Range on its digest). An encrypted file is
  * downloaded and checked before it gets here; each read decrypts only its own pieces, in memory.
- * Not exported; each URI is granted to one app by the intent that opens it, and is an unguessable
- * token that lives at most as long as the process.
+ * Not exported; each URI is granted to one app by the intent that opens it. Its random ID is no
+ * credential: without that grant Android lets nobody in, and it lives at most as long as the process.
  */
 class OpenProvider : ContentProvider() {
     override fun onCreate() = true
@@ -49,9 +49,9 @@ class OpenProvider : ContentProvider() {
         val o = live(uri) ?: throw FileNotFoundException()
         if (mode != "r") throw SecurityException("read only")
         val app = context!!.applicationContext
-        val token = uri.lastPathSegment!!
-        if (o is Sealed && !recent.acquire(token)) throw FileNotFoundException()
-        val done = { if (o is Sealed) recent.release(token) }
+        val id = uri.lastPathSegment!!
+        if (o is Sealed && !recent.acquire(id)) throw FileNotFoundException()
+        val done = { if (o is Sealed) recent.release(id) }
         val fetch = o.reader(app)
         // The generation recorded when the URI was made: a wipe at any point after that,
         // even between the lookup above and here, leaves this reader dead.
@@ -136,27 +136,27 @@ class OpenProvider : ContentProvider() {
 
         /** Takes over [file], and closes it once other files or a lock, pause or unlinking end it. */
         internal fun uri(context: Context, session: Session, name: String, file: OpenVaultFile): Uri {
-            val token = UUID.randomUUID().toString()
+            val id = UUID.randomUUID().toString()
             val sealed = Sealed(session, name, file)
-            return uri(context, token, sealed).also {
-                recent.add(token) {
-                    opened.remove(token)
+            return uri(context, id, sealed).also {
+                recent.add(id) {
+                    opened.remove(id)
                     file.plain.close()
                 }
                 if (generation != sealed.generation) drop(it) // forgotten in between
             }
         }
 
-        private fun uri(context: Context, token: String, o: Opened): Uri {
-            opened[token] = o
-            return Uri.Builder().scheme("content").authority("${context.packageName}.open").appendPath(token).build()
+        private fun uri(context: Context, id: String, o: Opened): Uri {
+            opened[id] = o
+            return Uri.Builder().scheme("content").authority("${context.packageName}.open").appendPath(id).build()
         }
 
         /** No app took [uri]. */
         fun drop(uri: Uri) {
-            val token = uri.lastPathSegment ?: return
-            opened.remove(token)
-            recent.drop(token)
+            val id = uri.lastPathSegment ?: return
+            opened.remove(id)
+            recent.drop(id)
         }
 
         /**

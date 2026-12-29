@@ -425,6 +425,7 @@ class MainActivity : SecureActivity() {
         hand(OpenProvider.uri(this, s, f), f.name)
     }
 
+    /** Any app may offer to open it, as for every file on a phone; the grant reads this one file, and only through [OpenProvider]. */
     private fun hand(uri: Uri, name: String) {
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, OpenProvider.mimeType(name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {

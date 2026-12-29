@@ -45,7 +45,7 @@ internal class VaultHolder {
                 return made
             }
             made.close()
-            return other?.client ?: throw IOException("the session has ended")
+            return other?.client ?: throw VaultError("the session has ended") // no outage
         }
     }
 
@@ -162,7 +162,7 @@ internal object Vaults {
         return OpenVaultFile(plain, access) {
             stands()
             val now = SessionStore(app).load()
-            if (now?.token != session.token || now.signInOver(phoneTime(app))) throw IOException("the sign-in has ended")
+            if (now?.token != session.token || now.signInOver(phoneTime(app))) throw VaultError("the sign-in has ended") // no outage
         }
     }
 
