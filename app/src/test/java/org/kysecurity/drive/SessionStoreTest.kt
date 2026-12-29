@@ -187,9 +187,57 @@ class SessionStoreTest {
     }
 
     @Test
+    fun aNewLinkNeverReplacesOneWhoseRevocationIsOpen() {
+        val dir = sealed.parentFile!!
+        val next = session.copy(token = "kyd_2", keyAlias = "signing-2")
+        for (stored in listOf(true, false)) {
+            listOf("signing-1", "signing-2").forEach { keys.create(it) }
+            store.save(session, linking = true)
+            SessionStore.cached = null
+            val inTheWay = File(dir, "revoked.tmp/child")
+            if (!stored) inTheWay.mkdirs()
+            keys.unusable = true
+            assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe = true))
+            val before = sealed.readBytes().toList()
+            assertNull(store.load())
+            assertTrue(store.unfinished)
+            assertThrows(UnfinishedWipe::class.java) { store.save(next, linking = true) }
+            val identity = File(dir, "identity").apply { writeText("x") }
+            assertThrows(UnfinishedWipe::class.java) { store.signedIn(null, next) }
+            assertTrue("a refused sign-in deletes nothing", identity.exists())
+            assertEquals(before, sealed.readBytes().toList())
+            keys.unusable = false
+            // Also once it can be read, until a load has carried it out.
+            assertThrows(UnfinishedWipe::class.java) { store.save(next, linking = true) }
+            assertNull(store.load())
+            assertFalse("stored: $stored", kept.any { it.exists() } || sealed.exists() || store.unfinished)
+            inTheWay.parentFile!!.deleteRecursively()
+            keys.create("signing-2")
+            store.save(next, linking = true)
+            assertEquals(next, store.load())
+            assertEquals(Ending.DONE, store.revoke("kyd_2", wipe = false))
+            kept.forEach { it.writeText("x") }
+        }
+    }
+
+    @Test
+    fun aRevocationOfAnEarlierLinkHoldsNoNewLinkBack() {
+        SessionStore.cached = null
+        keys.busy = true
+        store.revoke("kyd_0", wipe = true)
+        assertTrue(store.unfinished)
+        keys.busy = false
+        assertFalse(store.unfinished)
+        store.save(session.copy(token = "kyd_2"), linking = true)
+        assertEquals("kyd_2", store.load()?.token)
+        assertTrue(kept.all { it.exists() })
+    }
+
+    @Test
     fun aRecordThatCannotBeReadGivesNoSession() {
         val record = File(sealed.parentFile, "revoked").apply { mkdir() } // reading it fails
         assertNull(store.load())
+        assertThrows(UnfinishedWipe::class.java) { store.save(session, linking = true) }
         assertNothingDeleted()
         record.delete()
         assertEquals(session, store.load())

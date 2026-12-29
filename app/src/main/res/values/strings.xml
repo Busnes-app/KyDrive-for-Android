@@ -147,7 +147,7 @@
     <string name="account_user">Account</string>
     <string name="account_device">This phone</string>
     <string name="removal_unfinished">%1$s unlinked this phone. Deleting its data here didn\'t finish; the app goes on with it each time you open it.</string>
-    <string name="link_wipe_unfinished">%1$s is still deleting its earlier data. Close the app, open it again and link then.</string>
+    <string name="link_wipe_unfinished">%1$s is still deleting its earlier data. Close the app, open it again and link then. If this message stays, clear the app\'s storage in Android\'s settings.</string>
     <string name="unlink">Unlink this phone</string>
     <string name="unlink_body">This removes the phone from %2$s and erases everything %1$s keeps on it.</string>
     <string name="sign_out">Sign out</string>

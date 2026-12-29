@@ -716,7 +716,7 @@ class MainActivity : SecureActivity() {
                 var made: DeviceSigningKey? = null
                 runCatching {
                     store.load() // goes on with an unfinished wipe, which would take the new key with it
-                    if (store.wiping) throw UnfinishedWipe()
+                    if (store.unfinished) throw UnfinishedWipe()
                     // The key exists before the code is spent, so the token is never usable unsigned.
                     val key = DeviceSigningKey.create().also { made = it }
                     // The link's pin when it has one, else the leaf the redemption meets.

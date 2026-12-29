@@ -67,7 +67,7 @@ enum class Ending {
     OTHER_LINK,
 }
 
-/** A new link has to wait: the wipe before it isn't finished. */
+/** A new link has to wait: what the last one's end calls for isn't finished ([SessionStore.unfinished]). */
 class UnfinishedWipe : IOException("the last wipe is not finished")
 
 /**
@@ -145,6 +145,21 @@ class SessionStore internal constructor(
     /** Whether a revocation could remove something: a link, also one that can't be read now, or the rest of a [wipe]. */
     val removable: Boolean get() = file.exists() || wiping
 
+    /**
+     * Whether a new link has to wait: for the rest of a [wipe], or for a confirmed revocation that may be
+     * about the stored session. Replacing that one would forget what the revocation calls for. Changes nothing.
+     */
+    val unfinished: Boolean get() = synchronized(LOCK) {
+        if (wiping) return true
+        if (!file.exists()) return false
+        val revoked = try {
+            unrecorded ?: pending() ?: return false
+        } catch (_: IOException) {
+            return true
+        }
+        (cached ?: open())?.let { revoked.link == digest(it.token) } ?: true
+    }
+
     private fun read(): Session? {
         if (wiping && !wipe()) return null
         if (!file.exists()) return null
@@ -177,7 +192,7 @@ class SessionStore internal constructor(
     fun save(session: Session, linking: Boolean = false): Unit = synchronized(LOCK) {
         // The note that a list exists is never lost to a caller that held the session before it was made.
         val s = session.copy(marks = session.marks || encrypted.exists() || encryptedNext.exists() || cached?.let { it.token == session.token && it.marks } == true)
-        if (wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
+        if (if (linking) unfinished else wiping) throw UnfinishedWipe() // never finished here: it would delete the new link's signing key
         if (linking) dir.syncDirectory() // the marker of an earlier wipe must not come back after a power cut
         val json = JSONObject().put("origin", s.origin).put("token", s.token).put("user_id", s.userId).put("user", s.user).put("device", s.device).put("key", s.keyAlias).put("marks", s.marks).put("org", s.org).put("device_id", s.deviceId)
         s.pin?.let { json.put("pin", it.leaf).put("identity_key", it.identityKey.orEmpty()).put("pin_issued_at", it.statementIssuedAt) }
@@ -203,7 +218,7 @@ class SessionStore internal constructor(
      */
     fun signedIn(expected: String?, next: Session): Unit = synchronized(LOCK) {
         if (read()?.token != expected || next.keyAlias !in keys.aliases()) throw IOException("the session has ended")
-        if (wiping) throw UnfinishedWipe()
+        if (unfinished) throw UnfinishedWipe()
         try {
             drop(identity)
         } catch (e: Exception) {
@@ -222,6 +237,15 @@ class SessionStore internal constructor(
         if (!s.signedIn) return // a link made with a code may be getting its key right now
         if (offered == null) runCatching { drop(signIn) }
         runCatching { signingKeys() }.getOrDefault(emptyList()).filter { it != s.keyAlias && it != offered }.forEach { runCatching { keys.delete(it) } }
+    }
+
+    /**
+     * The signing keys the next sign-in may offer again, the last offered one first. Without a readable
+     * [keptSignIn] any other key but the session's may be the one a lost answer left at the server.
+     */
+    internal fun offerable(): List<String> = synchronized(LOCK) {
+        val own = read()?.keyAlias
+        listOfNotNull(keptSignIn()?.key).ifEmpty { signingKeys() }.filter { it != own }
     }
 
     private fun signingKeys() = keys.aliases().filter { it.startsWith(DeviceSigningKey.PREFIX) }

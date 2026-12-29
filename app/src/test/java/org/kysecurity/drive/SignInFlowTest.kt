@@ -213,6 +213,32 @@ class SignInFlowTest {
     }
 
     @Test
+    fun aKeptSignInThatCannotBeReadStillLeavesItsKeyToOffer() {
+        val first = signIn()
+        server.answer(NativeAnswers.EXCHANGE, 502 to "")
+        flow().start()
+        assertThrows(ApiError::class.java) { flow().finish(LINK) }
+        val offered = signingKeys().single { it != first.keyAlias }
+        File(tmp.root, "no_backup/signin").writeText("damaged")
+        assertNull(store.keptSignIn())
+        server.on(NativeAnswers.EXCHANGE, "renew_wrong_key", "renew")
+        val next = signIn()
+        assertEquals(offered, next.keyAlias)
+        assertEquals(setOf(offered), signingKeys())
+    }
+
+    @Test
+    fun aSignInWaitsForAnUnfinishedRevocation() {
+        val s = signIn()
+        SessionStore.cached = null
+        keys.busy = true
+        store.revoke(s.token, wipe = true)
+        val asked = server.asked.size
+        assertThrows(UnfinishedWipe::class.java) { flow().start() }
+        assertEquals("nothing is asked before", asked, server.asked.size)
+    }
+
+    @Test
     fun aLinkForAnotherAccountIsEndedAndNotStored() {
         val first = signIn()
         server.answer(NativeAnswers.EXCHANGE, 200 to server.body("renew").put("user_id", "somebody").toString())

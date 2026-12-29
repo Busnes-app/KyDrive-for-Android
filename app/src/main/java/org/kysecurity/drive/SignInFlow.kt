@@ -47,7 +47,7 @@ internal class SignInFlow(
     /** Starts a sign-in and returns the page to open, already checked. */
     fun start(): String {
         val old = store.load()
-        if (store.wiping) throw UnfinishedWipe()
+        if (store.unfinished) throw UnfinishedWipe()
         if (old != null && !old.signedIn) throw SignInFailed(SignInProblem.OTHER_ACCOUNT)
         val signIn = browser.start(trust)
         try {
@@ -59,7 +59,7 @@ internal class SignInFlow(
             }
             refused(SignInProblem.UPDATE) { signIn.authorize(started.authorizeUrl) }
             // The key a lost answer may have left at the server is offered again.
-            val alias = store.keptSignIn()?.key?.takeIf { signing.load(it) != null && it != old?.keyAlias } ?: signing.create().first
+            val alias = store.offerable().firstOrNull { signing.load(it) != null } ?: signing.create().first
             store.keepSignIn(KeptSignIn(alias, signIn.save(), pins.current()?.leaf))
             return started.authorizeUrl
         } finally {
