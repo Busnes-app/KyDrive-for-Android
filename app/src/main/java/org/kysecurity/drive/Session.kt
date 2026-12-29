@@ -115,6 +115,8 @@ class SessionStore internal constructor(
     private val keys: Keys,
     /** Ends every file handed to another app. */
     private val closeFiles: () -> Unit,
+    /** Drops the vault keys held in memory, and with them every open workspace. Called under this store's lock. */
+    private val closeVaults: () -> Unit,
     /** Forgets the app lock, every other preference and in-memory state. Throws while one of them is left. */
     private val forgetApp: () -> Unit,
 ) {
@@ -123,6 +125,7 @@ class SessionStore internal constructor(
         listOf(context.cacheDir, context.filesDir),
         AndroidKeys,
         OpenProvider::forget,
+        Vaults::close,
         {
             DemoMode.exit()
             HostedSignIn.reset()
@@ -234,6 +237,7 @@ class SessionStore internal constructor(
     fun signedIn(expected: String?, next: Session): Unit = synchronized(LOCK) {
         if (read()?.token != expected || next.keyAlias !in keys.aliases()) throw IOException("the session has ended")
         if (unfinished) throw UnfinishedWipe()
+        closeVaults()
         try {
             drop(identity)
         } catch (e: Exception) {
@@ -254,6 +258,7 @@ class SessionStore internal constructor(
         val old = read()
         if (unfinished) throw UnfinishedWipe()
         if (old?.token != expected || next.keyAlias !in keys.aliases()) throw LinkChanged()
+        closeVaults()
         try {
             drop(identity)
             drop(signIn)
@@ -469,6 +474,7 @@ class SessionStore internal constructor(
         record(Revoked(digest(token), wipe))
         if (s == null) {
             closeFiles()
+            closeVaults()
             return Ending.UNFINISHED
         }
         if (end(s, wipe)) Ending.DONE else Ending.UNFINISHED
@@ -478,6 +484,7 @@ class SessionStore internal constructor(
     private fun end(s: Session, wipe: Boolean): Boolean {
         if (wipe) return wipe()
         closeFiles()
+        closeVaults()
         return runCatching {
             // The signing key goes first: without it, a session file that stays can't be used.
             if (s.keyAlias.isNotEmpty()) keys.delete(s.keyAlias)
@@ -544,6 +551,7 @@ class SessionStore internal constructor(
         cached = null
         unkept.clear()
         closeFiles()
+        closeVaults()
         if (!mark()) return false
         val forgotten = runCatching(forgetApp).isSuccess
         // A PIN that is still stored keeps its key: without it nobody could pass the lock to finish the wipe.

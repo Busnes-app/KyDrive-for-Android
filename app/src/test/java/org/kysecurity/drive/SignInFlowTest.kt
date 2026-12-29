@@ -61,7 +61,7 @@ class SignInFlowTest {
 
     @Before
     fun setUp() {
-        store = SessionStore(tmp.newFolder("no_backup"), listOf(tmp.newFolder("cache")), keys, {}, {})
+        store = SessionStore(tmp.newFolder("no_backup"), listOf(tmp.newFolder("cache")), keys, {}, {}, {})
         server.on(NativeAnswers.START, "start")
         server.on(NativeAnswers.EXCHANGE, "exchange")
         server.on(NativeAnswers.BINDING, "binding")

@@ -26,12 +26,18 @@ class ApiError(val status: Int, val code: String, val wipe: Boolean?, val path: 
     /** Only the sign-in is over: the link stands, and the person signs in once more. */
     val signInAgain: Boolean get() = status == 401 && code == "sign_in_again"
 
+    /** The server lost a file's contents. Unlike other trouble there, waiting brings nothing back. */
+    val contentMissing: Boolean get() = status == 503 && reason == "content_missing"
+
     /** KyDrive's own answer that the person's organization is stopped for now. It ends nothing. */
     val inactive: Boolean get() = status == 403 && reason == "org_not_active"
 }
 
 /** The server answered with more than this app reads at once. It is no outage. */
 class AnswerTooLarge : IOException("KyDrive's answer is too large")
+
+/** An answer whatever its status, for the Go library. [retryAfter] is in seconds, 0 without the header. [error] is null for a success. */
+class RawAnswer(val status: Int, val retryAfter: Int, val body: ByteArray, val error: ApiError?)
 
 /** The token answer from `POST /api/devices/token`. */
 class Linked(val token: String, val userId: String, val user: String)
@@ -130,6 +136,19 @@ class Api(
     /** One upload chunk: [len] bytes of [buf] from [off], at [range] ("bytes a-b/total"). */
     internal fun put(path: String, range: String, buf: ByteArray, off: Int, len: Int) {
         open("PUT", path, mapOf("Content-Type" to "application/octet-stream", "Content-Range" to range), buf, off, len).answer { }
+    }
+
+    /** One request whose answer is read whatever its status, up to [limit] bytes. */
+    internal fun fetch(method: String, path: String, headers: Map<String, String>, body: ByteArray?, limit: Long): RawAnswer {
+        val conn = open(method, path, headers, body)
+        try {
+            val status = conn.responseCode
+            val bytes = (if (status >= 400) conn.errorStream else conn.inputStream)?.use { it.bytes(limit, ::AnswerTooLarge) } ?: ByteArray(0)
+            val error = if (status in 200..299) null else error(status, conn.url.path, runCatching { parse(bytes.toString(Charsets.UTF_8)) }.getOrNull())
+            return RawAnswer(status, conn.getHeaderFieldInt("Retry-After", 0).coerceAtLeast(0), bytes, error)
+        } finally {
+            conn.disconnect()
+        }
     }
 
     /** Opens [path] with [headers], signed when there is a key, sends [len] bytes of [body] from [off] and reads the status. */
@@ -236,8 +255,11 @@ class Api(
 
         internal fun error(conn: HttpURLConnection): ApiError {
             val json = conn.errorStream?.use { runCatching { parse(it.readBounded(4096)) }.getOrNull() }
-            return ApiError(conn.responseCode, json?.optString("error").orEmpty(), json?.opt("wipe") as? Boolean, conn.url.path, json?.opt("code") as? String ?: "", json?.opt("reason") as? String ?: "")
+            return error(conn.responseCode, conn.url.path, json)
         }
+
+        private fun error(status: Int, path: String, json: JSONObject?) =
+            ApiError(status, json?.optString("error").orEmpty(), json?.opt("wipe") as? Boolean, path, json?.opt("code") as? String ?: "", json?.opt("reason") as? String ?: "")
 
         internal fun parse(text: String): JSONObject = try {
             JSONObject(text)
@@ -248,7 +270,10 @@ class Api(
         private fun JSONObject.str(key: String): String =
             optString(key).ifEmpty { throw IOException("KyDrive's answer lacks $key") }
 
-        private fun InputStream.readBounded(max: Int, tooLarge: () -> IOException = { IOException("KyDrive's answer is too large") }): String {
+        private fun InputStream.readBounded(max: Int, tooLarge: () -> IOException = { IOException("KyDrive's answer is too large") }): String =
+            bytes(max.toLong(), tooLarge).toString(Charsets.UTF_8)
+
+        private fun InputStream.bytes(max: Long, tooLarge: () -> IOException): ByteArray {
             val out = java.io.ByteArrayOutputStream()
             val buf = ByteArray(8192)
             while (true) {
@@ -257,7 +282,7 @@ class Api(
                 out.write(buf, 0, n)
                 if (out.size() > max) throw tooLarge()
             }
-            return out.toString("UTF-8")
+            return out.toByteArray()
         }
     }
 }

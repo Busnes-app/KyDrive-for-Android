@@ -1,0 +1,144 @@
+package org.kysecurity.drive
+
+import android.content.Context
+import android.os.ParcelFileDescriptor
+import org.kysecurity.drive.core.NoVaultKey
+import org.kysecurity.drive.core.OutdatedApp
+import org.kysecurity.drive.core.PlainFile
+import org.kysecurity.drive.core.ServerTrust
+import org.kysecurity.drive.core.VaultAccess
+import org.kysecurity.drive.core.VaultError
+import org.kysecurity.drive.core.VaultKind
+import org.kysecurity.drive.core.onThisPhone
+import org.kysecurity.drive.core.sealedSize
+import org.kysecurity.drive.core.vaultAccess
+import org.kysecurity.drive.core.vaultAccount
+import org.kysecurity.drive.core.vaultDownload
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+
+/**
+ * Keeps one [VaultClient] for the sign-in with a given token. [close] is called under the session's lock, so
+ * nothing here asks the session while it holds its own.
+ */
+internal class VaultHolder {
+    private class Held(val token: String, val client: VaultClient)
+
+    private var held: Held? = null
+    private var closed = 0
+
+    /** The client of [token], made with [make] when there is none. One that a [close] overtook is never handed out. */
+    fun get(token: String, make: () -> VaultClient): VaultClient {
+        val before = synchronized(this) {
+            held?.takeIf { it.token == token }?.let { return it.client }
+            closed
+        }
+        val made = make()
+        synchronized(this) {
+            val other = held?.takeIf { it.token == token }
+            if (closed == before && other == null) {
+                held?.client?.close()
+                held = Held(token, made)
+                return made
+            }
+            made.close()
+            return other?.client ?: throw IOException("the session has ended")
+        }
+    }
+
+    /** The keys in memory go, and with them every open workspace and file. */
+    fun close(): Unit = synchronized(this) {
+        closed++
+        held?.client?.close()
+        held = null
+    }
+}
+
+/** A checked file and the server's word that this phone may read it. */
+internal class OpenVaultFile(val plain: PlainFile, private val access: VaultAccess, private val stands: () -> Unit) {
+    /** Throws unless one more piece may be read now: the same link, a sign-in in time, and access confirmed lately. */
+    fun allowed() {
+        stands()
+        access.require()
+    }
+}
+
+/** The encrypted workspaces of a phone that is signed in with an account. Blocking, off the main thread. */
+internal object Vaults {
+    private val holder = VaultHolder()
+
+    /** Called when a link ends, is replaced or is wiped. The app's own lock doesn't: it must not stop a save. */
+    fun close() = holder.close()
+
+    private fun client(context: Context, session: Session): VaultClient = holder.get(session.token) {
+        val clients = vaultClients ?: throw OutdatedApp()
+        val trust = ServerTrust(BuildConfig.IDENTITY_ORIGIN, BuildConfig.VAULT_TRUST)
+        if (!trust.ready || session.origin != BuildConfig.HOSTED_SERVER) throw OutdatedApp()
+        val api = session.api(context)
+        if (!trust.matches(api.vaultAccount())) throw OutdatedApp()
+        val key = DeviceSigningKey.load(session.keyAlias) ?: throw VaultError("this link's signing key is missing")
+        val identity = SessionStore(context).identity(session) ?: throw NoVaultKey()
+        clients.open(identity, FloorsStore(context, session.org, session.userId), api, key, trust)
+    }
+
+    /**
+     * Checks [vault] against everything this phone and the account know of it. Throws for what [failure]
+     * handles; what the check found about the workspace itself is in the outcome.
+     */
+    fun check(context: Context, session: Session, vault: String, kind: VaultKind, accepted: List<String> = emptyList()): VaultClient.Checked {
+        val app = context.applicationContext
+        val client = client(app, session)
+        val checked = client.check(vault, kind, accepted)
+        checked.outcome.requireLink(session.api(app))
+        answered(app, session)
+        if (checked.vault != null) Work.launch { runCatching(client::report) }
+        return checked
+    }
+
+    fun acceptKey(context: Context, session: Session, user: String, fingerprint: String) = client(context, session).acceptKey(user, fingerprint)
+    fun confirmReduced(context: Context, session: Session, vault: String) = client(context, session).confirmReduced(vault)
+    fun recheck(context: Context, session: Session) = client(context, session).recheck()
+
+    /**
+     * Downloads version [number] of [file], of [size] readable bytes, and opens it once all of it is checked.
+     * What is stored stays encrypted, and its file has no name before the first byte arrives, so it is
+     * gone however this ends.
+     */
+    fun open(context: Context, session: Session, vault: CheckedVault, file: String, number: Long, size: Long): OpenVaultFile {
+        val app = context.applicationContext
+        val api = session.api(app)
+        val temp = onThisPhone {
+            if (app.cacheDir.usableSpace < sealedSize(size) + SPARE) throw IOException("not enough free space")
+            val name = File.createTempFile("sealed", null, app.cacheDir)
+            try {
+                RandomAccessFile(name, "rw")
+            } finally {
+                name.delete()
+            }
+        }
+        val sent = phoneTime(app)
+        val plain = temp.use {
+            val manifest = api.vaultDownload(vault.id, file, number, size, it)
+            // The library opens it by this process's own name for it, and keeps it open.
+            ParcelFileDescriptor.dup(it.fd).use { fd -> vault.open(file, number, manifest, "/proc/self/fd/${fd.fd}") }
+        }
+        answered(app, session)
+        val access = VaultAccess(sent, { phoneTime(app) }, { ask -> Work.launch { ask() } }) {
+            try {
+                api.vaultAccess(vault.id)
+                answered(app, session)
+            } catch (e: IOException) {
+                failure(app, session, e)
+                throw e
+            }
+        }
+        return OpenVaultFile(plain, access) {
+            val now = SessionStore(app).load()
+            if (now?.token != session.token || now.signInOver(phoneTime(app))) throw IOException("the sign-in has ended")
+        }
+    }
+
+    /** Free space that stays for the phone. */
+    private const val SPARE = 32L shl 20
+}

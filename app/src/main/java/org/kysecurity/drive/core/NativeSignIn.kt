@@ -55,8 +55,16 @@ class RenewedLink(val deviceId: String, val keys: List<DeviceKey>)
 /** A finished exchange: the phone's new token, and whose it is. */
 class NativeSession(val token: String, val userId: String, val user: String, val org: String, val deviceId: String)
 
-/** What `GET /api/vault/account` says: whose sign-in this is, and which identity server it trusts. */
-class VaultAccount(val userId: String, val org: String, val identityOrigin: String)
+/** What `GET /api/vault/account` says: whose sign-in this is, and whom the server trusts, to compare with [ServerTrust]. */
+class VaultAccount(
+    val userId: String,
+    val org: String,
+    val identityOrigin: String,
+    val witnessKey: String,
+    val seenWitnessKey: String,
+    val deployment: String,
+    val noticeKeys: List<String>,
+)
 
 private const val NATIVE = "/api/sso/kysignon/native"
 
@@ -101,7 +109,12 @@ fun Api.exchange(origin: String, code: SignInCode, next: DeviceKey, renews: Rene
 fun Api.binding(): ByteArray = open("POST", "$NATIVE/binding", body = ByteArray(0)).answer { it.toByteArray() }
 
 /** Only an account answer for this link counts; a sign-in that ran out throws. */
-fun Api.vaultAccount(): VaultAccount = call("GET", VAULT_ACCOUNT).let { VaultAccount(it.need("user_id"), it.need("org_id"), it.need("identity_origin")) }
+fun Api.vaultAccount(): VaultAccount = call("GET", VAULT_ACCOUNT).let {
+    VaultAccount(
+        it.need("user_id"), it.need("org_id"), it.need("identity_origin"),
+        it.optString("witness_key"), it.optString("seen_witness_key"), it.optString("deployment"), it.optJSONArray("notice_keys").strings(),
+    )
+}
 
 /** The account's stored, encrypted recovery record, or null when it has none. */
 fun Api.vaultRecovery(): ByteArray? = orNull { open("GET", "/api/vault-recovery").answer { it.toByteArray() } }

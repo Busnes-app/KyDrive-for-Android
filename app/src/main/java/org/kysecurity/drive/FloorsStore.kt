@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
+import java.util.UUID
 
 /**
  * One account's safety record: the newest state of its workspaces this phone has seen, which a server
@@ -62,18 +63,39 @@ internal class FloorsStore(private val dir: File, private val keys: Keys, org: S
         dir.syncDirectory()
     }
 
+    /**
+     * This phone's lasting ID in the account's own record of its devices, a UUID. It stays as long as the
+     * safety record, so that a new sign-in is the same device there. It is no secret. One that is damaged
+     * is made anew, which costs the account one more place there and lowers nothing.
+     */
+    fun phoneId(): String = synchronized(LOCK) {
+        val stored = File(dir, "$name.id")
+        if (stored.exists()) stored.readText().takeIf(UUID_TEXT::matches)?.let { return it }
+        val id = UUID.randomUUID().toString()
+        val new = File(dir, "$name.id.tmp")
+        new.outputStream().use {
+            it.write(id.toByteArray())
+            it.fd.sync()
+        }
+        if (!new.renameTo(stored)) throw IOException("could not store this phone's ID")
+        dir.syncDirectory()
+        id
+    }
+
     companion object {
+        private val UUID_TEXT = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
         private const val PREFIX = "floors-"
         private val KEY = Regex("floors-[0-9a-f]{64}")
-        private val FILE = Regex("floors-[0-9a-f]{64}(\\.(first|tmp))?")
+        private val FILE = Regex("floors-[0-9a-f]{64}(\\.(first|tmp|id))?")
         private val LOCK = Any()
 
         /** Whether an erase leaves the Keystore key called [alias]. */
         fun keepsKey(alias: String): Boolean = KEY.matches(alias)
 
         /**
-         * Whether an erase leaves [file]: a record or its first write, never a directory. A later write that
-         * was interrupted goes while its record is there; without it, it is the sign that the record was lost.
+         * Whether an erase leaves [file]: a record, its first write or the [phoneId], never a directory. A later
+         * write that was interrupted goes while its record is there; without it, it is the sign that the
+         * record was lost.
          * Throws when it can't tell.
          */
         fun keepsFile(file: File): Boolean = FILE.matches(file.name) &&

@@ -44,6 +44,12 @@ fun brandDefaultThemePair(brand: Map<String, Any>, profile: String): String {
     }
 }
 
+/** The keys an app trusts for encrypted workspaces, from `app/trust`, as JSON in a Java string. Empty ones open none. */
+fun vaultTrust(server: String): String {
+    val keys = groovy.json.JsonSlurper().parseText(providers.fileContents(layout.projectDirectory.file("trust/$server.json")).asText.get())
+    return "\"" + groovy.json.JsonOutput.toJson(keys).replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
 val hostedHost = "drive.krotri.app"
 val stagingHost = "drive.staging.krotri.app"
 
@@ -66,6 +72,7 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
     buildConfigField("String", "HOSTED_SERVER", if (krotri) "\"https://$hostedHost\"" else "\"\"")
     // Where a sign-in's page must be, and the host whose link ends it (src/krotri/AndroidManifest.xml).
     buildConfigField("String", "IDENTITY_ORIGIN", if (krotri) "\"https://id.krotri.app\"" else "\"\"")
+    buildConfigField("String", "VAULT_TRUST", if (krotri) vaultTrust("production") else "\"\"")
     if (krotri) manifestPlaceholders["signInHost"] = hostedHost
     buildConfigField("String", "REVIEW_PAIR_URL", if (krotri) "\"https://id.demo.krotri.app/review/pair\"" else "\"\"")
     buildConfigField("String", "REVIEW_APP_ORIGIN", if (krotri) "\"https://drive.demo.krotri.app\"" else "\"\"")
@@ -170,6 +177,7 @@ android {
             applicationIdSuffix = ".github.staging"
             buildConfigField("String", "HOSTED_SERVER", "\"https://$stagingHost\"")
             buildConfigField("String", "IDENTITY_ORIGIN", "\"https://id.staging.krotri.app\"")
+            buildConfigField("String", "VAULT_TRUST", vaultTrust("staging"))
             manifestPlaceholders["signInHost"] = stagingHost
         }
         release {
@@ -215,6 +223,7 @@ android {
     // read it from the test classpath, the device tests from the test APK's assets. Nothing
     // under src/main refers to it, so no fixture reaches a shipped APK.
     sourceSets.getByName("androidTest").assets.directories.add("src/test/resources/tls")
+    sourceSets.getByName("androidTest").assets.directories.add("trust")
 
     testOptions {
         unitTests.isIncludeAndroidResources = false

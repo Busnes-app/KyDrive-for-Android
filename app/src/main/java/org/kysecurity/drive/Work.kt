@@ -19,10 +19,13 @@ import org.kysecurity.drive.core.DamagedMarks
 import org.kysecurity.drive.core.Encrypted
 import org.kysecurity.drive.core.IncompleteSave
 import org.kysecurity.drive.core.LocalError
+import org.kysecurity.drive.core.NoVaultKey
 import org.kysecurity.drive.core.OutageClock
+import org.kysecurity.drive.core.OutdatedApp
 import org.kysecurity.drive.core.PhoneTime
 import org.kysecurity.drive.core.TransferError
 import org.kysecurity.drive.core.UnkeptMark
+import org.kysecurity.drive.core.VaultError
 import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.judge
@@ -134,6 +137,7 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         e is ApiError && e.status == 403 -> context.getString(R.string.error_denied)
         e is ApiError && e.status == 404 -> context.getString(R.string.error_gone)
         e is ApiError && e.status == 409 -> context.getString(R.string.error_conflict)
+        e is ApiError && e.contentMissing -> context.getString(R.string.error_content_missing)
         e is ApiError && e.status == 413 -> context.getString(refusedUpload(e.limit))
         e is ApiError -> context.branded(R.string.error_server, e.status)
         e.isPinMismatch() -> context.getString(R.string.error_pin, session.host)
@@ -144,6 +148,9 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         e is LocalError -> context.getString(R.string.error_local)
         e is AnswerTooLarge -> context.getString(R.string.error_answer_too_large)
         e is TransferError -> context.getString(R.string.error_transfer)
+        e is OutdatedApp -> context.branded(R.string.error_outdated_app)
+        e is NoVaultKey -> context.getString(R.string.error_vault_key)
+        e is VaultError -> context.getString(R.string.error_vault)
         else -> context.getString(R.string.error_unreachable, session.host)
     }
     return Failure(shown, pauses, text)
