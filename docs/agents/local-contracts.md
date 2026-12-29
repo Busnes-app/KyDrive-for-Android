@@ -12,12 +12,12 @@
   Light/Dark and Ky launcher icons in `app/src/main/res/`, `"Built on Ky Technologies."`). Strings that
   name the product take `brand_name` as `%1$s` via `Context.branded`, and layouts never show formatted
   strings directly (`SourceRulesTest`). The package ID (`org.kysecurity.drive`, shared by all four
-  variants), Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
+  variants; the `staging` build type, `krotriGithub` only, adds `.github.staging` and has its own origins), Keystore aliases, `kydrive://` and `KyDrive-*` headers stay.
 - Linking is by QR code (`kydrive://link?srv=<origin>&code=<code>`, optionally with `&pin=`)
   on Ky (`kyFdroid`) builds, redeemed with `POST /api/devices/token`,
   `grant=qr&code=&name=&platform=android`. On Krotri (`krotriPlay`, `krotriGithub`, `krotriFdroid`) builds, the unlinked screen adds
-  browser sign-in (**Sign in with Krotri Account** -> `https://drive.krotri.app/api/sso/kysignon/login`,
-  no server address field, standalone without Krotri Auth), **Enter pairing code** (`core/ReviewPairing.kt`
+  **Sign in with Krotri Account** (no server address field, standalone without Krotri Auth; see below; it
+  opens `https://drive.krotri.app/api/sso/kysignon/login` instead when the server offers no such sign-in, or the phone was linked with a code), **Enter pairing code** (`core/ReviewPairing.kt`
   + `Api.exchangeReviewCode`, routing `KR-` 100+-bit Crockford review codes exclusively to compiled-in
   `https://id.demo.krotri.app/review/pair`, requiring returned `origin` and `kydrive://link` payload
   to match `https://drive.demo.krotri.app`, failing closed on malformed `KR-` codes, refusing normal
@@ -25,6 +25,14 @@
   offline in-memory **Try demo** (`DemoDrive.kt` / `DemoMode`, zero network/disk/Keystore writes,
   **Exit demo** in Settings). Ky builds leave `HOSTED_SERVER`, `REVIEW_PAIR_URL` and `REVIEW_APP_ORIGIN`
   empty and keep their sign-in screen unchanged.
+- `SignInFlow` signs in with an account; `HostedSignIn` runs it outside any screen, one step at a time.
+  - The page opens only in a browser `Browsers` lists by package and signing certificate, and only once Android verified this app for the server's
+    links: the answer carries the account's keyring. The Go library checks the page, the link and the identity handed over.
+  - Any app can send `SignInCallbackActivity` a link. One that isn't the answer to the waiting sign-in changes nothing; a link counts once.
+  - A new link replaces the old one before anything else is asked with it, and only while the old session is still the stored one, so an unlink
+    or a wipe in between wins. What can't be stored is unlinked again. The key a lost answer may have left at the server is offered again.
+  - These tokens (`kyd_ro.`) only read. The vault identity is sealed with its own key, needs an unlocked phone, and belongs to one token.
+  - `sign_in_again` (`Verdict.SIGN_IN`) pauses and asks for a sign-in; it deletes nothing, and the hourly check goes on.
 - The `kyd_` device token is encrypted under a non-exportable Android Keystore AES-GCM key,
   stored in `noBackupFilesDir`. It is never logged, put in a URL or shown.
 - Every token request is signed (owner, 2026-11-16): `DeviceSigningKey` makes a P-256

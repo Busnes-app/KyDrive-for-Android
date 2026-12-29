@@ -12,6 +12,14 @@ The per-link P-256 request-signing key also stays in Keystore. Display preferenc
 the salted, iterated PIN verifier are separate from that token; the verifier is mixed
 with a Keystore HMAC key. Raw PINs are not saved.
 
+After a sign-in with an account (Krotri Drive only), the app also stores the key that opens your
+encrypted workspaces. It is encrypted with its own Keystore key that works only while the phone is
+unlocked, and it is deleted when you sign out, when the server's revocation is confirmed, and on every
+erase. The browser hands it over encrypted to a one-time key of this phone, and the app keeps it only when
+it is the key the server lists for your account. This version opens no encrypted files with it yet.
+
+An erase leaves one encrypted [record of the workspace versions this phone has seen](unlinking.md#unlink-from-the-phone).
+
 The current app streams opened files instead of maintaining a persistent offline file
 cache. **Save to this phone** deliberately creates a copy at the destination you choose.
 That destination and any external viewer have their own storage and confidentiality
