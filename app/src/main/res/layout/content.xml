@@ -31,7 +31,7 @@
         android:textColor="?attr/colorOnSurfaceVariant"
         android:visibility="gone" />
 
-    <!-- Shown instead of the files of an encrypted workspace or server, or while the list of them is damaged. -->
+    <!-- Shown instead of files: why an encrypted workspace is not open, what the person is asked about it, or a damaged list. -->
     <ScrollView
         android:id="@+id/encrypted"
         android:layout_width="match_parent"
@@ -45,6 +45,17 @@
             android:gravity="center"
             android:orientation="vertical"
             android:padding="32dp">
+
+            <TextView
+                android:id="@+id/encrypted_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:accessibilityHeading="true"
+                android:gravity="center"
+                android:maxWidth="420dp"
+                android:textAppearance="?attr/textAppearanceHeadlineSmall"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/encrypted_text"
@@ -62,6 +73,21 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
                 android:text="@string/open_browser" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/panel_yes"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/panel_no"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:visibility="gone" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/open_settings"

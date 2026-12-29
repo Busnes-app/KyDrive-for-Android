@@ -5,6 +5,7 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.kysecurity.drive.core.VaultError
 import org.kysecurity.drive.core.VaultKind
 import java.io.IOException
 
@@ -42,7 +43,7 @@ class VaultHolderTest {
     @Test
     fun aClientThatOpenedWhileTheSignInEndedIsNeverUsed() {
         val late = Client()
-        assertThrows(IOException::class.java) {
+        assertThrows("no outage", VaultError::class.java) {
             holder.get("a") {
                 holder.close()
                 late

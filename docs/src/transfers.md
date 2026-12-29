@@ -31,9 +31,13 @@ file fails with **The file changed or arrived damaged, so nothing was kept. Try 
 The app attempts to remove the incomplete destination; a provider that refuses removal
 may leave a partial file, which you should delete using that provider's own controls.
 
+An [encrypted file on Krotri Drive](files.md#encrypted-files-on-krotri-drive) is first downloaded and checked, and
+only then written to the destination. If writing stops halfway, the app says that the copy may be incomplete and
+leaves it there. Locking the app does not stop a save that has started.
+
 ## Opening and saving are different
 
-**Open** lets another app read a stream while Krotri Drive remains linked, unlocked and able
+**Open** lets another app read the file while Krotri Drive remains linked, unlocked and able
 to reach the server. It does not create an offline copy for you.
 
 **Save to this phone** writes a separate copy to your chosen destination. That copy is

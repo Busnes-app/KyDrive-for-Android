@@ -10,7 +10,10 @@ server source defines the API; the Android app does not define a separate wire p
 | `app/src/main/java/org/kysecurity/drive/core/` | Portable wire models, request signing, file operations, transfer and certificate policy; no Android imports |
 | `MainActivity.kt`, `Rows.kt` | Files/Shared navigation, item actions and system file pickers |
 | `Session.kt`, `DeviceSigningKey.kt`, `DeviceTls.kt` | Android storage, Keystore and platform TLS adapters |
-| `OpenProvider.kt` | Read-only proxy file descriptors for external viewers; not a DocumentsProvider |
+| `OpenProvider.kt`, `RecentFiles.kt` | Read-only proxy file descriptors for external viewers, and how many encrypted copies stay; not a DocumentsProvider |
+| `Vaults.kt`, `VaultClient.kt`, `core/Vault.kt` | Encrypted workspaces: one client per link, the requests, the limits on access |
+| `VaultScreens.kt` | What each result of a check shows, and which workspace this phone takes for the account's own |
+| `app/src/krotri/`, `gocore/` | The Go library that decrypts and checks, and its binding; Krotri builds only |
 | `lock/`, `SecureActivity.kt`, `UnlockActivity.kt` | PIN/biometric policy and protected-screen lifecycle |
 | `Work.kt` | Process-owned background transfers and user-facing error mapping |
 | `app/src/test/`, `app/src/androidTest/` | JVM tests, fuzz seeds, TLS fixtures and device lifecycle/transport tests |
@@ -74,6 +77,22 @@ encrypted. An ID in neither list is a `404`. Between the last answer and the req
 workspace can still become encrypted, so one request may follow the change. A long upload reads the
 workspace list again before each further piece. An upload that ends this way is cancelled with
 `DELETE /api/drive/upload-sessions/{id}`.
+
+## Encrypted files
+
+A signed-in phone never uses the plain file routes. Its requests carry `KyDrive-Vault-Format: 2`.
+
+| Operation | Request |
+|---|---|
+| The sign-in, and the keys the server names | `GET /api/vault/account` |
+| The account's own workspace | `GET /api/drive/workspaces`, the `vault` of the entry of kind `personal` |
+| Whether this phone may still read it | `GET /api/vaults/{id}/notices` |
+| One version of a file | `GET /api/vaults/{id}/files/{file}/versions/{revision}`, with the signed manifest in `Kydrive-Vault-Revision` |
+
+The Go library makes the other requests of a check through the app and names the result. `vaultScreen` maps every
+result to files or to a text; a code it doesn't know is a refusal. No result deletes anything.
+
+## Answers and errors
 
 Names from the server are display values, not local paths. API JSON responses are
 bounded; malformed JSON becomes an I/O failure. Non-success replies expose a status,

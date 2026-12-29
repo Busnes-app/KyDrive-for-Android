@@ -16,12 +16,13 @@ After a sign-in with an account (Krotri Drive only), the app also stores the key
 encrypted workspaces. It is encrypted with its own Keystore key that works only while the phone is
 unlocked, and it is deleted when you sign out, when the server's revocation is confirmed, and on every
 erase. The browser hands it over encrypted to a one-time key of this phone, and the app keeps it only when
-it is the key the server lists for your account. This version opens no encrypted files with it yet.
+it is the key the server lists for your account.
 
 An erase leaves one encrypted [record of the workspace versions this phone has seen](unlinking.md#unlink-from-the-phone).
 
-The current app streams opened files instead of maintaining a persistent offline file
-cache. **Save to this phone** deliberately creates a copy at the destination you choose.
+The current app keeps no files for use without a connection. It streams readable files. An encrypted file is
+downloaded whole, still encrypted, into a file without a name that Android removes when it is closed. The app decrypts
+only the pieces another app reads, in memory. **Save to this phone** deliberately creates a copy at the destination you choose.
 That destination and any external viewer have their own storage and confidentiality
 rules. Krotri Drive cannot revoke or erase copies they already received.
 
@@ -29,6 +30,23 @@ Android backup and device-transfer extraction are disabled. There is no Android-
 export or restore feature. If the installation or its Keystore keys are lost, link
 again; authoritative files remain on the server. Server disaster recovery is the
 server operator's responsibility, not a backup performed by this Android client.
+
+## Encrypted files
+
+Krotri Drive's own service stores only encrypted files. Your phone decrypts them; the server can't. It still sees sizes,
+times and who has access.
+
+Before it shows files, the app checks the signed history of your workspace, compares it with what this phone and
+your other devices saw before, and asks an independent witness for the newest state. Older or changed files are refused.
+
+**The first time has a limit.** When this phone opens a workspace for the first time and your account has no earlier
+record of it, the app believes the server about which workspace is yours and who its members are. It checks
+all later changes against that. A server that lies at exactly that moment could show you a false workspace. The
+false one would also enter your account's record, and your other devices could then refuse the real one until the
+record is reset. The web app has the same limit.
+
+After your access is withdrawn, a file that is open or being saved can stay readable for up to 10 minutes. The
+app's own lock closes open files, but a save you started goes on.
 
 ## Network trust
 
@@ -80,8 +98,8 @@ Set a secure Android screen lock as well as the app lock.
 
 The app has no analytics, crash SDK, advertisements or Google Play Services requirement.
 It sends API requests and selected uploads to your configured Krotri Drive server. The
-server and its operators can read its stored files: this is not end-to-end encryption.
-The app cannot open end-to-end encrypted workspaces yet, and sends no names or files to a
+server and its operators can read files in workspaces that are not encrypted.
+A phone linked with a code cannot open encrypted workspaces, and sends no names or files to a
 workspace it knows to be encrypted. It asks before each action. If an empty workspace becomes
 encrypted right after that, the server may still receive a new name, or the piece of up to 8 MB
 that an upload is sending. The app then stops.

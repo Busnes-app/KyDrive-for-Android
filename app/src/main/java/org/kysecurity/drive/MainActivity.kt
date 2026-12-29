@@ -1,12 +1,15 @@
 package org.kysecurity.drive
 
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.text.format.Formatter
 import android.view.View
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -14,14 +17,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.snackbar.Snackbar
 import com.journeyapps.barcodescanner.ScanContract
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,6 +55,7 @@ import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.core.saveTo
+import org.kysecurity.drive.core.saveVaultFile
 import org.kysecurity.drive.core.Workspace
 import org.kysecurity.drive.core.vaultAccount
 import org.kysecurity.drive.lock.Lock
@@ -62,10 +70,28 @@ class MainActivity : SecureActivity() {
     private var linking = false
     /** Why the place on screen shows no files although the server answered: [Encrypted], [DamagedMarks] or null. */
     private var blocked: Exception? = null
+    /** What stands in place of the files of an encrypted workspace, or null. */
+    private var panel: VaultScreen.Panel? = null
+        set(value) {
+            if (value !== field) asking?.dismiss()
+            field = value
+        }
+
+    /** The second question about [panel]. It goes when the panel does: the answer would be to something else. */
+    private var asking: Dialog? = null
+    /** Whether the place on screen was listed, so that no rows means an empty folder. */
+    private var listed = false
+    /** The last check's result while it is good. */
+    private var kept: KeptScreen? = null
+    /** The vault the person agreed to use in place of the one this phone knows. */
+    private var instead: String? = null
+    private var noted: Say? = null
+    private var opening: Dialog? = null
 
     /**
      * A folder on screen. [workspace] is null for the Shared root; [direct] lists through the
-     * folder-children route, for a folder shared with the user outside their workspaces.
+     * folder-children route, for a folder shared with the user outside their workspaces. A [sealed]
+     * one is in the account's encrypted workspace, which this app only reads.
      */
     private data class Place(
         val title: String,
@@ -74,6 +100,7 @@ class MainActivity : SecureActivity() {
         val direct: Boolean = false,
         val role: String = workspace?.role.orEmpty(),
         val trash: Boolean = false,
+        val sealed: Boolean = false,
     ) {
         val writable get() = role == "editor" || role == "manager"
     }
@@ -85,15 +112,15 @@ class MainActivity : SecureActivity() {
     private val stack get() = stacks.getOrPut(tab) { mutableListOf() }
     private var loadJob: Job? = null
     private lateinit var adapter: RowAdapter
-    private var saving: FileItem? = null
+    private var saving: ((Uri) -> Unit)? = null
 
     // Registered before STARTED. A null result is a cancelled scan or picker.
     private val scanner = registerForActivityResult(ScanContract()) { result -> result.contents?.let(::scanned) }
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> upload(uris) }
     private val saver = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val f = saving ?: return@registerForActivityResult
+        val save = saving ?: return@registerForActivityResult
         saving = null
-        if (uri != null) save(f, uri)
+        if (uri != null) save(uri)
     }
 
     private val back = object : OnBackPressedCallback(false) {
@@ -114,6 +141,8 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.scan_secondary).setOnClickListener { scanner.launch(SecureCaptureActivity.options()) }
         findViewById<View>(R.id.retry).setOnClickListener { load() }
         findViewById<View>(R.id.open_browser).setOnClickListener { session?.let { s -> browse(s.origin) } }
+        findViewById<View>(R.id.panel_yes).setOnClickListener { panel?.yes?.let(::choose) }
+        findViewById<View>(R.id.panel_no).setOnClickListener { panel?.no?.let(::choose) }
         findViewById<View>(R.id.try_demo).setOnClickListener { startDemoMode() }
         findViewById<View>(R.id.up).setOnClickListener { up() }
         findViewById<View>(R.id.more).setOnClickListener { more() }
@@ -129,9 +158,7 @@ class MainActivity : SecureActivity() {
         if (BuildConfig.ALLOW_SCREENSHOTS && savedInstanceState == null) intent.getStringExtra("screenshot_link")?.let(::scanned)
         findViewById<NavigationBarView>(R.id.nav).setOnItemSelectedListener {
             tab = it.itemId
-            blocked = null
-            render()
-            load()
+            moved()
             true
         }
         lifecycleScope.launch {
@@ -157,7 +184,7 @@ class MainActivity : SecureActivity() {
     override fun onResume() {
         super.onResume()
         placeRail()
-        Work.changed = ::load
+        Work.changed = { load() }
         if (linking) return
         // A sign-in that is being finished may have stored its session but not its keys yet.
         if (HostedSignIn.working.value) render() else refresh()
@@ -188,36 +215,77 @@ class MainActivity : SecureActivity() {
         Work.changed = null
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        opening?.dismiss() // its download ends with this screen
+    }
+
     // ---- browsing ----
 
     private var keyAsked = false
 
     /** A load the server answered: its [place], and the [rows] or why there are none. */
-    private class Loaded(val place: Place?, val rows: List<Row>, val blocked: Exception?, val paused: Verdict? = null, val session: Session? = null)
+    private class Loaded(val place: Place?, val rows: List<Row>, val blocked: Exception?, val paused: Verdict? = null, val session: Session? = null, val panel: VaultScreen.Panel? = null, val kept: KeptScreen? = null, val note: Say? = null)
 
-    /** A signed-in link has no plain files, and this version does not open encrypted ones. */
-    private fun signedIn(s: Session): Loaded {
+    /**
+     * A signed-in link has only encrypted files. The server is asked about the sign-in every time; the workspace
+     * is checked anew unless [was] is still good. [path] holds the folders on screen, the top one first.
+     */
+    private fun signedIn(s: Session, forTab: Int, path: List<Place>, was: KeptScreen?, accepted: List<String>, instead: String?): Loaded {
         val asked = phoneTime(this)
         s.api(this).vaultAccount()
         val holds = store.signInConfirmed(s.token, asked)
-        return Loaded(null, emptyList(), Encrypted(server = true), if (holds && store.identity(s) != null) null else Verdict.SIGN_IN, store.load()?.takeIf { it.token == s.token })
+        val now = store.load()?.takeIf { it.token == s.token }
+        if (!holds || store.identity(s) == null) return Loaded(null, emptyList(), null, Verdict.SIGN_IN, now)
+        val top = Place(getString(if (forTab == R.id.nav_files) R.string.my_files else R.string.nav_shared), null, sealed = true)
+        if (forTab != R.id.nav_files) return Loaded(top, emptyList(), null, session = now, panel = sharedInBrowser)
+        val kept = was?.takeIf { it.good(asked) && Vaults.stands(this, it.screen) } ?: KeptScreen(Vaults.personal(this, s, accepted, instead), asked)
+        return sealedPlace(top, path, kept, now)
+    }
+
+    /** What [kept] shows at the end of [path]. */
+    private fun sealedPlace(top: Place, path: List<Place>, kept: KeptScreen, now: Session?): Loaded = when (val screen = kept.screen) {
+        is VaultScreen.Panel -> Loaded(top, emptyList(), null, session = now, panel = screen, kept = kept)
+        is VaultScreen.Files -> {
+            val vault = screen.vault
+            val there = path.zipWithNext().all { (up, at) -> vault.list(up.folder).any { it.id == at.folder && it.folder && it.live } }
+            val rows = if (there) vault.list(path.lastOrNull()?.folder.orEmpty()).filter { it.live } else emptyList()
+            Loaded(
+                top, Row.sorted(rows.map { Row.Sealed(it, it.name ?: getString(R.string.vault_name_unreadable), vault) }), null,
+                session = now, panel = if (there) null else folderGone, kept = kept, note = screen.note,
+            )
+        }
     }
 
     private fun backend(s: Session?, demo: Boolean): DriveBackend =
         if (demo) DemoMode.backend() ?: throw IOException("demo ended") else RealDriveBackend(checkNotNull(s).drive(this))
 
-    private fun load() {
+    /**
+     * Shows the place on screen. For an encrypted workspace, [again] checks it even if the last result is still
+     * good, [first] does what the person just decided, and [accepted] are the restored copies they agreed to.
+     */
+    private fun load(again: Boolean = false, accepted: List<String> = emptyList(), first: (() -> Unit)? = null) {
         val s = session
         val demo = demoActive
         if (s == null && !demo) return
         val place = stack.lastOrNull()
         val forTab = tab
+        val path = stack.toList()
+        val was = kept.takeUnless { again }
+        val other = instead
         loadJob?.cancel()
         setLoading(true)
         loadJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    if (s != null && s.signedIn) return@runCatching signedIn(s)
+                    // The screenshot server has no hosted sign-in: made-up results of a check, drawn as real ones are.
+                    if (BuildConfig.ALLOW_SCREENSHOTS) intent.getStringExtra("screenshot_vault")?.let {
+                        return@runCatching sealedPlace(Place(getString(R.string.my_files), null, sealed = true), path, KeptScreen(sampleVaultScreen(it), phoneTime(this@MainActivity)), s)
+                    }
+                    if (s != null && s.signedIn) {
+                        first?.invoke()
+                        return@runCatching signedIn(s, forTab, path, was, accepted, other)
+                    }
                     val d = backend(s, demo)
                     // A phone linked before pinning learns the server's identity key here, over its pinned leaf.
                     if (s != null && !demo && !keyAsked && s.pin?.identityKey == null) s.api(this@MainActivity).account().also { keyAsked = true }
@@ -240,10 +308,75 @@ class MainActivity : SecureActivity() {
                 paused = loaded.paused ?: timeUp() // the time may have run out while the server answered
                 blocked = loaded.blocked
                 if (place == null && loaded.place != null) stack += if (forTab == R.id.nav_files) loaded.place else loaded.place.copy(title = getString(R.string.nav_shared))
+                panel = loaded.panel
+                kept = loaded.kept
+                listed = true
                 adapter.rows = loaded.rows
                 render()
-            }.onFailure { if (s != null) failed(s, it) }
+                if (paused == null && loaded.note != null && loaded.note != noted) {
+                    MaterialAlertDialogBuilder(this@MainActivity).setMessage(say(loaded.note)).setPositiveButton(R.string.ok, null).show()
+                }
+                noted = loaded.note
+            }.onFailure {
+                kept = null // it may be why
+                if (s != null) failed(s, it, loading = true)
+            }
         }
+    }
+
+    private fun say(s: Say): String = getString(s.id, *s.args.toTypedArray())
+
+    /** Does what the person chose on a [panel]. */
+    private fun choose(c: Choice) {
+        val s = session ?: return
+        when (c) {
+            Choice.Retry -> answer()
+            Choice.Recheck -> sure(R.string.vault_recheck_title, R.string.vault_recheck_body, R.string.vault_recheck) { answer { Vaults.recheck(applicationContext, s) } }
+            Choice.SignIn -> signIn()
+            Choice.Browser -> browse(s.origin)
+            Choice.NotNow -> {
+                panel = notOpened
+                kept = KeptScreen(notOpened, phoneTime(this))
+                render()
+            }
+            is Choice.OpenReduced -> answer { Vaults.confirmReduced(applicationContext, s, c.vault) }
+            is Choice.OpenRestored -> answer(listOf(c.restart))
+            is Choice.TrustKey -> answer { Vaults.acceptKey(applicationContext, s, c.change.user, c.change.now) }
+            is Choice.Replace -> sure(R.string.vault_other_sure_title, R.string.vault_other_sure, R.string.vault_other_sure_use) {
+                instead = c.vault
+                answer()
+            }
+        }
+    }
+
+    private fun sure(title: Int, text: Int, yes: Int, then: () -> Unit) {
+        val token = session?.token
+        val about = panel
+        asking?.dismiss()
+        asking = MaterialAlertDialogBuilder(this).setTitle(title).setMessage(text).setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(yes) { _, _ -> if (session?.token == token && panel === about) then() }.show()
+    }
+
+    /** Takes the panel away and checks the workspace again. */
+    private fun answer(accepted: List<String> = emptyList(), first: (() -> Unit)? = null) {
+        clearPlace()
+        kept = null
+        render()
+        load(again = true, accepted, first)
+    }
+
+    /** Nothing of the last place stays on screen. */
+    private fun clearPlace() {
+        blocked = null
+        panel = null
+        listed = false
+        adapter.rows = emptyList()
+    }
+
+    private fun moved() {
+        clearPlace()
+        render()
+        load()
     }
 
     private fun fetch(d: DriveBackend, p: Place): List<Row> {
@@ -266,6 +399,7 @@ class MainActivity : SecureActivity() {
             is Row.Space -> enter(Place(row.workspace.name, row.workspace))
             is Row.Dir -> enter(Place(row.folder.name, p.workspace, row.folder.id, p.direct, p.role))
             is Row.Doc -> view(row.file)
+            is Row.Sealed -> if (row.item.folder) enter(Place(row.name, null, row.item.id, sealed = true)) else view(row)
             is Row.Direct -> {
                 val item = row.item
                 val ws = Workspace(item.workspace, item.workspaceName, "shared", item.role, 0)
@@ -276,19 +410,13 @@ class MainActivity : SecureActivity() {
 
     private fun enter(p: Place) {
         stack += p
-        blocked = null
-        adapter.rows = emptyList()
-        render()
-        load()
+        moved()
     }
 
     private fun up() {
         if (stack.size < 2) return
         stack.removeAt(stack.lastIndex)
-        blocked = null
-        adapter.rows = emptyList()
-        render()
-        load()
+        moved()
     }
 
     /** Opens [f] in another app, streamed from the server; nothing is written to disk. */
@@ -303,12 +431,67 @@ class MainActivity : SecureActivity() {
             return
         }
         val s = session ?: return
-        val uri = OpenProvider.uri(this, s, f)
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, OpenProvider.mimeType(f.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        hand(OpenProvider.uri(this, s, f), f.name)
+    }
+
+    /** Any app may offer to open it, as for every file on a phone; the grant reads this one file, and only through [OpenProvider]. */
+    private fun hand(uri: Uri, name: String) {
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, OpenProvider.mimeType(name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
             startActivity(intent)
         } catch (_: ActivityNotFoundException) {
+            OpenProvider.drop(uri)
             snack(getString(R.string.no_app))
+        }
+    }
+
+    /**
+     * Opens an encrypted file in another app, once all of it is here and checked. What is stored stays
+     * encrypted. A cancelled one is no failure and changes nothing.
+     */
+    private fun view(row: Row.Sealed) {
+        val s = session ?: return
+        val size = row.item.size ?: return snack(getString(R.string.vault_no_contents))
+        val app = applicationContext
+        val bar = LinearProgressIndicator(this).apply { isIndeterminate = false }
+        var job: Job? = null
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.opening, row.name))
+            .setMessage(Formatter.formatShortFileSize(this, size))
+            .setView(LinearLayout(this).apply { setPadding(48, 16, 48, 0); addView(bar, LinearLayout.LayoutParams(-1, -2)) })
+            .setNegativeButton(R.string.cancel) { d, _ -> d.cancel() }
+            .setOnCancelListener { job?.cancel() }
+            .create()
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
+        opening = dialog
+        job = lifecycleScope.launch {
+            var file: OpenVaultFile? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    var last = 0
+                    file = Vaults.open(app, s, row.vault, row.item) { now ->
+                        ensureActive()
+                        if (now > last) bar.post { bar.setProgressCompat(now, true) }
+                        last = now
+                    }
+                }
+                lifecycle.withResumed { }
+                val opened = checkNotNull(file)
+                withContext(Dispatchers.IO) { opened.allowed() } // the app may have been away for long
+                // It may have been locked, or signed out, meanwhile.
+                if (session?.token == s.token && paused == null && !Lock.app.isLocked()) {
+                    file = null // the provider closes it from here on
+                    hand(OpenProvider.uri(app, s, row.name, opened), row.name)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed(s, e)
+            } finally {
+                file?.plain?.close()
+                if (!isDestroyed) dialog.dismiss()
+            }
         }
     }
 
@@ -341,6 +524,10 @@ class MainActivity : SecureActivity() {
                     choices += R.string.open to { view(row.file) }
                     choices += R.string.save_to_device to { saveAs(row.file) }
                 }
+                is Row.Sealed -> {
+                    choices += R.string.open to { open(row) }
+                    if (!row.item.folder && row.item.size != null) choices += R.string.save_to_device to { saveAs(row.name) { save(row, it) } }
+                }
                 is Row.Direct -> {
                     choices += R.string.open to { open(row) }
                     if (row.item.kind == "file") choices += R.string.save_to_device to { fileThen(row.item, ::saveAs) }
@@ -361,7 +548,7 @@ class MainActivity : SecureActivity() {
 
     private fun more() {
         val p = stack.lastOrNull() ?: return
-        val choices = mutableListOf<Pair<Int, () -> Unit>>(R.string.refresh to ::load)
+        val choices = mutableListOf<Pair<Int, () -> Unit>>(R.string.refresh to { load(again = true) })
         if (p.workspace != null && !p.trash && !p.direct) {
             choices += R.string.trash to { enter(Place(getString(R.string.trash), p.workspace, trash = true)) }
         }
@@ -492,8 +679,30 @@ class MainActivity : SecureActivity() {
             snack(getString(R.string.demo_saved_offline))
             return
         }
-        saving = f
-        saver.launch(f.name)
+        saveAs(f.name) { save(f, it) }
+    }
+
+    private fun saveAs(name: String, save: (Uri) -> Unit) {
+        saving = save
+        saver.launch(name)
+    }
+
+    /** Downloads and checks an encrypted file, then decrypts it into the document the person chose. The app's own lock doesn't stop it. */
+    private fun save(row: Row.Sealed, uri: Uri) {
+        val s = session ?: return
+        snack(getString(R.string.saving, row.name))
+        val app = applicationContext
+        val resolver = app.contentResolver
+        Work.run(app, s, getString(R.string.saved, row.name)) {
+            val file = Vaults.open(app, s, row.vault, row.item) // the picker may have been open for long
+            file.plain.use {
+                saveVaultFile(
+                    it, file::allowed,
+                    open = { resolver.openOutputStream(uri, "wt") ?: throw IOException("the chosen place cannot be written") },
+                    documentSize = { documentLength(resolver, uri) },
+                )
+            }
+        }
     }
 
     /** Copies [f] to where the user chose; see [saveTo] for what a failure leaves. */
@@ -514,15 +723,7 @@ class MainActivity : SecureActivity() {
         }
     }
 
-    /** The chosen document's current byte length, when the provider reports one; null otherwise. */
-    private fun documentLength(resolver: ContentResolver, uri: Uri): Long? =
-        runCatching {
-            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
-                if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
-            }
-        }.getOrNull()
-
-    private suspend fun failed(s: Session, e: Throwable) {
+    private suspend fun failed(s: Session, e: Throwable, loading: Boolean = false) {
         val (failure, stored) = withContext(Dispatchers.IO) { failure(this@MainActivity, s, e) to store.load() }
         val clock = outageClock(this)
         // A refused request says nothing about the phone, so ask before ending a pause or an outage.
@@ -539,9 +740,12 @@ class MainActivity : SecureActivity() {
                 paused = timeUp()
             }
         }
+        // Nothing on screen would say why there are no files. A question or a refusal stays instead.
+        val inPlace = loading && session?.signedIn == true && paused == null && !listed && (panel == null || panel?.kind == VaultScreen.Kind.TROUBLE)
+        if (inPlace) panel = trouble(R.string.vault_trouble, failure.text)
         render()
-        snack(failure.text)
-        if (e is Encrypted || e is DamagedMarks) load() // the screen says it too
+        if (!inPlace) snack(failure.text)
+        if (e is Encrypted || e is DamagedMarks || e is NotShown) load() // the screen says it too
     }
 
     /**
@@ -553,9 +757,11 @@ class MainActivity : SecureActivity() {
         demoActive = demo && next == null
         paused = null
         stacks.clear()
-        blocked = null
         loadJob?.cancel()
-        adapter.rows = emptyList()
+        clearPlace()
+        kept = null
+        instead = null
+        noted = null
         saving = null
     }
 
@@ -834,15 +1040,27 @@ class MainActivity : SecureActivity() {
             else -> getString(R.string.nav_shared)
         }
         val empty = findViewById<TextView>(R.id.empty)
-        empty.shown(linked && notice == null && p != null && adapter.rows.isEmpty() && findViewById<View>(R.id.loading).visibility != View.VISIBLE)
+        empty.shown(linked && notice == null && panel == null && listed && p != null && adapter.rows.isEmpty() && findViewById<View>(R.id.loading).visibility != View.VISIBLE)
         empty.setText(
             when {
                 p?.trash == true -> R.string.empty_trash
-                p?.workspace == null -> R.string.empty_shared
+                p?.workspace == null && p?.sealed != true -> R.string.empty_shared
                 else -> R.string.empty_folder
             },
         )
-        findViewById<View>(R.id.encrypted).shown(notice != null)
+        val about = panel?.takeIf { linked && notice == null }
+        findViewById<View>(R.id.encrypted).shown(notice != null || about != null)
+        findViewById<TextView>(R.id.encrypted_title).apply {
+            shown(about?.title != null)
+            about?.title?.let(::setText)
+        }
+        for ((id, choice) in listOf(R.id.panel_yes to about?.yes, R.id.panel_no to about?.no)) {
+            findViewById<Button>(id).apply {
+                shown(choice != null)
+                choice?.let { setText(it.label) }
+            }
+        }
+        if (about != null) findViewById<TextView>(R.id.encrypted_text).text = about.text.joinToString("\n\n", transform = ::say)
         if (notice != null) findViewById<TextView>(R.id.encrypted_text).text = if (notice is Encrypted) encryptedText(notice) else getString(R.string.marks_damaged)
         findViewById<View>(R.id.open_browser).shown(notice is Encrypted)
         findViewById<View>(R.id.open_settings).shown(notice is DamagedMarks)
@@ -881,3 +1099,11 @@ class MainActivity : SecureActivity() {
         Snackbar.make(findViewById(R.id.title), text, Snackbar.LENGTH_LONG).show()
     }
 }
+
+/** The chosen document's current byte length, when the provider reports one; null otherwise. */
+private fun documentLength(resolver: ContentResolver, uri: Uri): Long? =
+    runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        }
+    }.getOrNull()

@@ -146,15 +146,35 @@ interface PlainFile : Closeable {
 private const val FORMAT = "KyDrive-Vault-Format"
 private val vaultHeaders = mapOf(FORMAT to "2")
 
+/**
+ * The vault the server names for the account's own workspace, or null when it names none. It is only the
+ * server's word: `Vaults` compares it with the one this phone knows.
+ */
+internal fun Api.personalVault(ms: Long = Api.SOON_MS): String? {
+    val all = soon("/api/drive/workspaces", ms) { Api.parseArray(it) }
+    val own = (0 until all.length()).map(all::getJSONObject).firstOrNull { it.getString("kind") == "personal" }
+    return if (own == null || own.isNull("vault")) null else own.getString("vault").ifEmpty { null }
+}
+
 /** Asks whether this phone may still read [vault]. Returns only for the server's yes. */
-internal fun Api.vaultAccess(vault: String, ms: Long = 60_000): Unit = Deadline(ms).use {
-    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/notices", vaultHeaders, deadline = it)
+internal fun Api.vaultAccess(vault: String, ms: Long = Api.SOON_MS): Unit = Deadline(ms).use { deadline ->
+    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/notices", vaultHeaders, deadline = deadline)
     try {
-        if (conn.responseCode != 200) throw Api.error(conn)
+        if (conn.responseCode != 200) throw Api.error(conn, deadline::check)
     } finally {
         conn.disconnect()
     }
 }
+
+/** The Go library's words for a check that ran into its own time limit. */
+internal const val CHECK_TIME = "The check took too long"
+
+/**
+ * What [e], thrown by the Go library, means after [last], why the last request brought no success. That limit
+ * is an outage whatever the last answer was: the servers were too slow.
+ */
+internal fun checkFailed(e: Exception, last: IOException?): IOException =
+    if (e.message?.contains(CHECK_TIME) == true) IOException("the servers answered too slowly", e) else last ?: VaultError("the check could not be made", e)
 
 /** At least the bytes a version of [plain] readable bytes has when encrypted: age's header, a nonce, and a tag per 64 KiB. */
 internal fun sealedSize(plain: Long): Long = 1627 + 16 + plain + 16 * (plain / 65_536 + 2)
@@ -180,28 +200,33 @@ internal fun unnamed(name: File): RandomAccessFile {
 /**
  * Downloads version [number] of [file], still encrypted, into [into], and returns the signed manifest sent
  * with it. Nothing here is checked yet: the Go library compares every byte before it reads any.
+ * [progress] hears how many bytes have arrived; what it throws ends the download.
  */
-internal fun Api.vaultDownload(vault: String, file: String, number: Long, plain: Long, into: RandomAccessFile, ms: Long = downloadMs(sealedSize(plain))): ByteArray = Deadline(ms).use { deadline ->
+internal fun Api.vaultDownload(
+    vault: String, file: String, number: Long, plain: Long, into: RandomAccessFile, ms: Long = downloadMs(sealedSize(plain)), progress: (Long) -> Unit = {},
+): ByteArray = Deadline(ms).use { deadline ->
     require(number > 0 && plain >= 0)
     val conn = open("GET", "/api/vaults/${Api.enc(vault)}/files/${Api.enc(file)}/versions/$number", vaultHeaders, deadline = deadline)
     try {
-        if (conn.responseCode != 200) throw Api.error(conn)
+        if (conn.responseCode != 200) throw Api.error(conn, deadline::check)
         val manifest = conn.getHeaderField("Kydrive-Vault-Revision") ?: throw TransferError("the file came without its manifest")
         val decoded = try {
             Base64.getUrlDecoder().decode(manifest)
         } catch (_: IllegalArgumentException) {
             throw TransferError("the file's manifest can't be read")
         }
-        var left = sealedSize(plain)
+        val most = sealedSize(plain)
+        var arrived = 0L
         val buf = ByteArray(64 * 1024)
         conn.inputStream.use {
             while (true) {
                 val n = it.read(buf)
                 deadline.check()
                 if (n < 0) break
-                left -= n
-                if (left < 0) throw TransferError("the file is longer than the workspace says")
+                arrived += n
+                if (arrived > most) throw TransferError("the file is longer than the workspace says")
                 onThisPhone { into.write(buf, 0, n) }
+                progress(arrived)
             }
         }
         decoded
@@ -216,12 +241,14 @@ internal fun Api.vaultDownload(vault: String, file: String, number: Long, plain:
  * leaves the app. [confirmed] is when a request the server granted was sent.
  *
  * After [ASK_MS] it asks again beside the reads, with [background]; from [LIMIT_MS] on reads wait for the
- * answer. A refusal ends the file for good. Without an answer they fail, and go on after the next good one.
+ * answer. A refusal ends the file for good and calls [ended] once, outside any lock. Without an answer
+ * they fail, and go on after the next good one.
  */
 internal class VaultAccess(
     private var confirmed: PhoneTime,
     private val now: () -> PhoneTime,
     private val background: (() -> Unit) -> Unit,
+    private val ended: () -> Unit = {},
     /** Throws unless the server still grants access. */
     private val ask: () -> Unit,
 ) {
@@ -262,7 +289,7 @@ internal class VaultAccess(
         } catch (e: IOException) {
             e
         }
-        synchronized(this) {
+        val over = synchronized(this) {
             refused?.let { throw it }
             if (failed == null) {
                 // A slow answer never takes back a newer one.
@@ -274,8 +301,10 @@ internal class VaultAccess(
             if (failed is ApiError && failed.status in 400..499 && failed.status != 408 && failed.status != 429) refused = failed
             unanswered = failed
             tried = now()
-            throw failed
+            refused != null
         }
+        if (over) ended()
+        throw checkNotNull(failed)
     }
 
     companion object {
@@ -288,7 +317,7 @@ internal class VaultAccess(
 /**
  * Writes [file] into the document the person chose, decrypting piece by piece; no readable copy exists besides
  * that document. [allowed] throws once nothing more may be read; it is asked before the document is opened,
- * so a refusal there leaves it as it was, and before every piece. Throws [IncompleteSave] when it stops
+ * so a refusal there leaves it as it was, before every piece, and once more at the end. Throws [IncompleteSave] when it stops
  * after that. Like [saveTo], it never deletes the document.
  */
 internal fun saveVaultFile(file: PlainFile, allowed: () -> Unit, open: () -> OutputStream, documentSize: () -> Long?) {
@@ -303,6 +332,7 @@ internal fun saveVaultFile(file: PlainFile, allowed: () -> Unit, open: () -> Out
                 it.write(piece)
                 at += piece.size
             }
+            allowed()
         }
         val reported = documentSize()
         if (reported != null && reported != file.size) throw IOException("the document has $reported bytes instead of ${file.size}")

@@ -37,7 +37,10 @@ unfixed. This is a maintainer attestation, not an independent full-history crede
 ## Trust boundaries
 
 The phone trusts Android system CAs, the KyDrive server and the device's Android
-Keystore. The server can read its stored files; this is not end-to-end encryption.
+Keystore. The server can read files in workspaces that are not encrypted. Files in encrypted
+workspaces are decrypted on the phone only. When a phone first opens an encrypted workspace that the
+account has no record of, it believes the server about which workspace that is and who its members are;
+later changes are checked. The web app has the same limit.
 Another app that receives file bytes can retain them. Rooted-device malware and a
 compromised server are outside the app's protection.
 

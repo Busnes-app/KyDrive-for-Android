@@ -41,8 +41,8 @@ It does not delete your server workspace or files you saved through Android's pi
 On a phone that signed in with an account, the button is called **Sign out** and does the same.
 
 One small record stays after unlinking, signing out and every erase: which versions of your encrypted workspaces this
-phone has already seen. With it, the app can notice a server that later shows an older version. It is
-encrypted and holds no files, passwords or keys, and its name doesn't tell the account. Uninstalling the app
+phone has already seen, which of them is your own, and a random number for this phone. With it, the app can notice a server that later
+shows an older version or another workspace. The versions are encrypted. The record holds no files, names, passwords or keys, and its file name doesn't tell the account. Uninstalling the app
 or clearing its storage in Android's settings removes it. An app version that never opened an encrypted
 workspace has not written one.
 

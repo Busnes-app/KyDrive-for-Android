@@ -10,17 +10,21 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.URI
 import java.util.Base64
 import kotlin.concurrent.thread
 
@@ -185,6 +189,33 @@ class VaultTest {
     }
 
     @Test
+    fun aDownloadTellsHowFarItIsAndEndsWhenToldTo() {
+        headers = mapOf("Kydrive-Vault-Revision" to "e30")
+        body = ByteArray(200_000)
+        val seen = mutableListOf<Long>()
+        RandomAccessFile(tmp.newFile(), "rw").use { f -> api.vaultDownload("v1", "f1", 3, 198_400, f, progress = seen::add) }
+        assertEquals(seen.sorted(), seen)
+        assertEquals(200_000L, seen.last())
+        val e = assertThrows(IllegalStateException::class.java) {
+            RandomAccessFile(tmp.newFile(), "rw").use { f -> api.vaultDownload("v1", "f1", 3, 198_400, f) { error("cancelled") } }
+        }
+        assertEquals("cancelled", e.message)
+    }
+
+    @Test
+    fun theOwnWorkspaceIsThePersonalOneAndNoOther() {
+        fun own(list: String): String? {
+            answer(200, list)
+            return api.personalVault()
+        }
+        val shared = """{"id":"w2","name":"Team","kind":"shared","role":"editor","vault":"v2"}"""
+        fun mine(vault: String) = """{"id":"w1","name":"Mine","kind":"personal","role":"manager"$vault}"""
+        assertEquals("v1", own("[$shared,${mine(""","vault":"v1"""")}]"))
+        for (none in listOf("[]", "[$shared]", "[$shared,${mine("")}]", "[${mine(""","vault":""""")}]", "[${mine(""","vault":null""")}]")) assertNull(none, own(none))
+        assertEquals("GET /api/drive/workspaces", asked.first().substringBefore(" format"))
+    }
+
+    @Test
     fun aDownloadStopsAtTheSizeTheWorkspaceNames() {
         headers = mapOf("Kydrive-Vault-Revision" to "e30")
         for (plain in listOf(0L, 1L, 65_535L, 65_536L, 65_537L)) {
@@ -197,8 +228,8 @@ class VaultTest {
         assertThrows(TransferError::class.java) { download(10) }
     }
 
-    /** A server that sends [head] at once and then a byte every 20 ms, for ever. Null: never a whole header. */
-    private fun <T> dripping(head: String?, ask: (Api) -> T): T = ServerSocket(0, 8, InetAddress.getLoopbackAddress()).use { socket ->
+    /** A server that sends [status] and [head] at once and then a byte every 20 ms, for ever. Null: never a whole header. */
+    private fun <T> dripping(head: String?, status: String = "200 OK", ask: (Api) -> T): T = ServerSocket(0, 8, InetAddress.getLoopbackAddress()).use { socket ->
         thread(isDaemon = true) {
             runCatching {
                 while (true) {
@@ -207,7 +238,7 @@ class VaultTest {
                         runCatching {
                             client.use {
                                 val out = it.getOutputStream()
-                                out.write("HTTP/1.1 200 OK\r\n${head ?: "X-Slow: "}".toByteArray())
+                                out.write("HTTP/1.1 $status\r\n${head ?: "X-Slow: "}".toByteArray())
                                 while (true) {
                                     out.write('a'.code)
                                     out.flush()
@@ -236,6 +267,19 @@ class VaultTest {
             }
         }
         dripping(null) { slow -> assertThrows(IOException::class.java) { slow.vaultAccess("v", ms = 300) } }
+        for (head in listOf(null, body)) {
+            dripping(head) { slow ->
+                for (ask in listOf({ slow.vaultAccount(ms = 300) }, { slow.personalVault(ms = 300) })) {
+                    assertEquals("$head", Verdict.OUTAGE, slow.judge(assertThrows(IOException::class.java) { ask() }))
+                }
+            }
+        }
+        dripping(body, "401 Unauthorized") { slow -> // no plain 401: its code never came
+            val asks = listOf({ slow.vaultAccount(ms = 300) }, { slow.personalVault(ms = 300) }, { slow.vaultAccess("v", ms = 300) }, {
+                RandomAccessFile(tmp.newFile(), "rw").use { slow.vaultDownload("v", "f", 3, 1_000_000, it, ms = 300) }
+            })
+            for ((i, ask) in asks.withIndex()) assertEquals("$i", Verdict.OUTAGE, slow.judge(assertThrows(IOException::class.java) { ask() }))
+        }
         assertEquals("a gigabyte may take over a day at 8 KB a second", 120_000 + 125_000_000L, downloadMs(1_000_000_000))
     }
 
@@ -251,6 +295,36 @@ class VaultTest {
         }
         assertThrows(IOException::class.java) { unnamed(stuck) }
         assertThrows(IOException::class.java) { unnamed(File(tmp.root, "none/x")) }
+    }
+
+    /** Ending the connection from another thread may have to wait for the read, so the limit is asked between reads. */
+    @Test
+    fun theLimitIsAskedAfterEveryReadOfARefusal() {
+        var reads = 0
+        val slow = object : HttpURLConnection(URI("http://127.0.0.1/api/x").toURL()) {
+            override fun connect() = Unit
+            override fun disconnect() = Unit
+            override fun usingProxy() = false
+            override fun getResponseCode() = 401
+            override fun getErrorStream() = object : InputStream() {
+                override fun read(): Int = error("read in pieces")
+                override fun read(b: ByteArray, off: Int, len: Int): Int = 1.also { reads++; b[off] = 'a'.code.toByte() }
+            }
+        }
+        val late = IOException("late")
+        assertSame(late, assertThrows(IOException::class.java) { Api.error(slow) { if (reads >= 3) throw late } })
+        assertEquals(3, reads)
+    }
+
+    @Test
+    fun aCheckThatTookTooLongIsAnOutage() {
+        val missing = ApiError(404, "gone", null, "/api/x", "", "")
+        for (last in listOf(null, missing)) assertEquals(Verdict.OUTAGE, api.judge(checkFailed(Exception(CHECK_TIME), last)))
+        for (other in listOf(null, "The check needs too much data")) assertEquals(Verdict.OTHER, api.judge(checkFailed(Exception(other), null)))
+        assertSame(missing, checkFailed(Exception("not found"), missing))
+        val library = File("../gocore/kydrive-server/pkg/vaultmobile/host.go")
+        assumeTrue("built without the library's source", library.exists())
+        assertTrue("the library's own words", "errors.New(\"$CHECK_TIME\")" in library.readText())
     }
 
     @Test
@@ -275,14 +349,20 @@ class VaultTest {
         var now = PhoneTime(1_000_000, 1)
         var answer: () -> Unit = {}
         var asks = 0
+        var ended = 0
         val waiting = mutableListOf<() -> Unit>()
-        val access = VaultAccess(now, { now }, { waiting += it }) {
+        val access: VaultAccess = VaultAccess(now, { now }, { waiting += it }, { end() }) {
             asks++
             answer()
         }
 
         fun pass(ms: Long) {
             now = now.copy(elapsedMs = now.elapsedMs + ms)
+        }
+
+        private fun end() {
+            assertFalse("closing waits for reads, so never under the lock", Thread.holdsLock(access))
+            ended++
         }
 
         fun background() = waiting.toList().also { waiting.clear() }.forEach { it() }
@@ -315,13 +395,20 @@ class VaultTest {
             c.answer = { throw no }
             c.pass(5 * minute)
             c.access.require()
+            assertEquals(0, c.ended)
             c.background()
+            assertEquals("closed without another read", 1, c.ended)
             assertSame(no, c.refused())
             c.answer = {}
             c.pass(minute)
             assertSame("$status", no, c.refused())
-            assertEquals(1, c.asks)
+            assertEquals(1 to 1, c.asks to c.ended)
         }
+        val c = Clock()
+        c.answer = { throw ApiError(403, "", null, "/x", "") }
+        c.pass(10 * minute)
+        c.refused()
+        assertEquals("a read that waited closes it too", 1, c.ended)
     }
 
     @Test
@@ -351,7 +438,7 @@ class VaultTest {
             c.pass(30_000)
             c.access.require()
             c.access.require()
-            assertEquals(asks + 2, c.asks)
+            assertEquals(asks + 2 to 0, c.asks to c.ended)
         }
     }
 
@@ -414,9 +501,11 @@ class VaultTest {
     fun aSaveStopsBeforeThePieceThatIsNoLongerAllowed() {
         val out = ByteArrayOutputStream()
         var asks = 0
-        // Once before the document is opened, then before every piece.
+        // Once before the document is opened, then before every piece, and at the end.
         assertThrows(IncompleteSave::class.java) { saveVaultFile(Plain(data), { if (++asks == 3) throw IOException("ended") }, { out }, { null }) }
         assertEquals(PlainFile.PIECE, out.size())
+        asks = 0
+        assertThrows(IncompleteSave::class.java) { saveVaultFile(Plain(data), { if (++asks == 5) throw IOException("ended") }, { ByteArrayOutputStream() }, { null }) }
         assertThrows(IncompleteSave::class.java) { saveVaultFile(Plain(data, broken = 1), {}, { ByteArrayOutputStream() }, { null }) }
         val full = object : OutputStream() {
             override fun write(b: Int) = throw IOException("full")

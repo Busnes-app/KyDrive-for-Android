@@ -172,4 +172,19 @@ class FloorsStoreTest {
         assertFalse("a directory is no record", FloorsStore.keepsFile(File(dir, folder)))
         assertThrows("a file whose kind can't be told", IOException::class.java) { FloorsStore.keepsFile(File(dir, "floors-" + "c3".repeat(32))) }
     }
+
+    @Test
+    fun theKnownWorkspaceStaysAndADamagedNoteIsNoFirstUse() {
+        val (first, second) = "11111111-1111-4111-8111-111111111111" to "22222222-2222-4222-8222-222222222222"
+        assertEquals(null, store.knownVault())
+        store.keepVault(first)
+        assertEquals(first, store().knownVault())
+        assertEquals("another account's", null, store("org", "ben").knownVault())
+        store.keepVault(second)
+        assertEquals(second, store().knownVault())
+        assertTrue("an erase must leave it", dir.listFiles()!!.all(FloorsStore::keepsFile))
+        for (bad in listOf("", "../x", first.uppercase().replace('1', 'A'))) assertThrows(IllegalArgumentException::class.java) { store.keepVault(bad) }
+        dir.listFiles()!!.single().writeText("")
+        assertThrows(IOException::class.java) { store.knownVault() }
+    }
 }

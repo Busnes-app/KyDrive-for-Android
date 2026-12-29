@@ -150,6 +150,8 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
         e is TransferError -> context.getString(R.string.error_transfer)
         e is OutdatedApp -> context.branded(R.string.error_outdated_app)
         e is NoVaultKey -> context.getString(R.string.error_vault_key)
+        e is NotShown -> context.getString(e.text)
+        e is StillChecking -> context.getString(R.string.vault_checking)
         e is VaultError -> context.getString(R.string.error_vault)
         else -> context.getString(R.string.error_unreachable, session.host)
     }
