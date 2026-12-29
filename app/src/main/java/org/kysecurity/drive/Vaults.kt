@@ -119,7 +119,7 @@ internal object Vaults {
             ParcelFileDescriptor.dup(it.fd).use { fd -> vault.open(file, number, manifest, "/proc/self/fd/${fd.fd}") }
         }
         answered(app, session)
-        val access = VaultAccess(sent, { phoneTime(app) }, { ask -> Work.launch { ask() } }) {
+        val access = VaultAccess(sent, { phoneTime(app) }, { ask -> Work.launch { ask() } }, ended = plain::close) {
             try {
                 api.vaultAccess(vault.id)
                 answered(app, session)

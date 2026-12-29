@@ -216,12 +216,14 @@ internal fun Api.vaultDownload(vault: String, file: String, number: Long, plain:
  * leaves the app. [confirmed] is when a request the server granted was sent.
  *
  * After [ASK_MS] it asks again beside the reads, with [background]; from [LIMIT_MS] on reads wait for the
- * answer. A refusal ends the file for good. Without an answer they fail, and go on after the next good one.
+ * answer. A refusal ends the file for good and calls [ended] once, outside any lock. Without an answer
+ * they fail, and go on after the next good one.
  */
 internal class VaultAccess(
     private var confirmed: PhoneTime,
     private val now: () -> PhoneTime,
     private val background: (() -> Unit) -> Unit,
+    private val ended: () -> Unit = {},
     /** Throws unless the server still grants access. */
     private val ask: () -> Unit,
 ) {
@@ -262,7 +264,7 @@ internal class VaultAccess(
         } catch (e: IOException) {
             e
         }
-        synchronized(this) {
+        val over = synchronized(this) {
             refused?.let { throw it }
             if (failed == null) {
                 // A slow answer never takes back a newer one.
@@ -274,8 +276,10 @@ internal class VaultAccess(
             if (failed is ApiError && failed.status in 400..499 && failed.status != 408 && failed.status != 429) refused = failed
             unanswered = failed
             tried = now()
-            throw failed
+            refused != null
         }
+        if (over) ended()
+        throw checkNotNull(failed)
     }
 
     companion object {

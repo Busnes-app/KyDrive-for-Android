@@ -275,14 +275,20 @@ class VaultTest {
         var now = PhoneTime(1_000_000, 1)
         var answer: () -> Unit = {}
         var asks = 0
+        var ended = 0
         val waiting = mutableListOf<() -> Unit>()
-        val access = VaultAccess(now, { now }, { waiting += it }) {
+        val access: VaultAccess = VaultAccess(now, { now }, { waiting += it }, { end() }) {
             asks++
             answer()
         }
 
         fun pass(ms: Long) {
             now = now.copy(elapsedMs = now.elapsedMs + ms)
+        }
+
+        private fun end() {
+            assertFalse("closing waits for reads, so never under the lock", Thread.holdsLock(access))
+            ended++
         }
 
         fun background() = waiting.toList().also { waiting.clear() }.forEach { it() }
@@ -315,13 +321,20 @@ class VaultTest {
             c.answer = { throw no }
             c.pass(5 * minute)
             c.access.require()
+            assertEquals(0, c.ended)
             c.background()
+            assertEquals("closed without another read", 1, c.ended)
             assertSame(no, c.refused())
             c.answer = {}
             c.pass(minute)
             assertSame("$status", no, c.refused())
-            assertEquals(1, c.asks)
+            assertEquals(1 to 1, c.asks to c.ended)
         }
+        val c = Clock()
+        c.answer = { throw ApiError(403, "", null, "/x", "") }
+        c.pass(10 * minute)
+        c.refused()
+        assertEquals("a read that waited closes it too", 1, c.ended)
     }
 
     @Test
@@ -351,7 +364,7 @@ class VaultTest {
             c.pass(30_000)
             c.access.require()
             c.access.require()
-            assertEquals(asks + 2, c.asks)
+            assertEquals(asks + 2 to 0, c.asks to c.ended)
         }
     }
 
