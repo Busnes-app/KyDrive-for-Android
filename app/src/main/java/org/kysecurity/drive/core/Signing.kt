@@ -12,6 +12,9 @@ interface DeviceKey {
 
     /** ECDSA P-256 over SHA-256 of [message], DER encoded. */
     fun sign(message: ByteArray): ByteArray
+
+    /** The same signature over a SHA-256 [digest] made elsewhere. */
+    fun signDigest(digest: ByteArray): ByteArray
 }
 
 /**

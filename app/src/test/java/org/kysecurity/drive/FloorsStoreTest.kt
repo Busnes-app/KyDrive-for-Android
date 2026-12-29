@@ -141,15 +141,32 @@ class FloorsStoreTest {
     }
 
     @Test
+    fun thePhoneKeepsItsIdForAnAccount() {
+        val id = store.phoneId()
+        assertEquals(id, java.util.UUID.fromString(id).toString())
+        assertEquals(id, store().phoneId())
+        assertFalse("another account must not see the same phone", id == store("org", "ben").phoneId())
+        assertTrue(dir.listFiles()!!.all(FloorsStore::keepsFile))
+        assertEquals("the ID is no record", 0, store.load().size)
+        val file = dir.listFiles()!!.single { it.readText() == id }
+        file.writeText(id.dropLast(1))
+        val next = store.phoneId()
+        assertEquals(36, next.length)
+        assertEquals(next, file.readText())
+        assertTrue(file.delete() && file.mkdir())
+        assertThrows("one that can't be read is not replaced", IOException::class.java) { store.phoneId() }
+    }
+
+    @Test
     fun onlyItsOwnNamesAreKept() {
         val name = "floors-" + "a1".repeat(32)
         fun file(name: String) = File(dir, name).apply { writeText("x") }
-        for (kept in listOf("$name.first", "$name.tmp", name)) assertTrue(kept, FloorsStore.keepsFile(file(kept)))
+        for (kept in listOf("$name.first", "$name.id", "$name.tmp", name)) assertTrue(kept, FloorsStore.keepsFile(file(kept)))
         assertFalse("a later write goes while its record is there", FloorsStore.keepsFile(File(dir, "$name.tmp")))
-        val others = listOf("session", "floors", "floors-", "x$name", "$name.bak", "$name\n", name.dropLast(1), name.uppercase())
+        val others = listOf("session", "floors", "floors-", "x$name", "$name.bak", "$name.id.tmp", "$name\n", name.dropLast(1), name.uppercase())
         for (other in others) assertFalse(other, FloorsStore.keepsFile(file(other)) || FloorsStore.keepsKey(other))
         assertTrue(FloorsStore.keepsKey(name))
-        for (other in listOf("$name.first", "$name.tmp")) assertFalse(other, FloorsStore.keepsKey(other))
+        for (other in listOf("$name.first", "$name.id", "$name.tmp")) assertFalse(other, FloorsStore.keepsKey(other))
         val folder = "floors-" + "b2".repeat(32)
         assertTrue(File(dir, folder).mkdir())
         assertFalse("a directory is no record", FloorsStore.keepsFile(File(dir, folder)))

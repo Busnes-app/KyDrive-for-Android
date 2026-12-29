@@ -101,7 +101,7 @@
   left; a PIN that can't be cleared keeps `pin-pepper`. Until then `load` gives no session and no new link is stored. A session that cannot be read is
   kept; only a new link may replace its key. A new preference file goes into the wipe too.
 - `FloorsStore` keeps one safety record per account: the newest workspace states this phone has seen, which
-  a server may never go below. It is the only thing every erase and sign-out leaves, file and Keystore key
+  a server may never go below. With the phone's ID beside it, it is the only thing every erase and sign-out leaves, file and Keystore key
   (`FloorsStore.keepsFile`, `keepsKey`), and neither names the account. A later write that was interrupted goes when its record is there. An erase leaves
   a file it can't look at and isn't finished. A record that is lost or can't be read is an error, never an
   empty one: the Go library would start afresh.
@@ -111,6 +111,21 @@
   `buildGoCore` builds it from source, never from a prebuilt AAR. Only Krotri builds carry it: code that uses
   it lives in `src/krotri`, its device tests in `src/androidTestKrotri`, and `kyFdroid` must build without
   the submodule, Go and the NDK. Krotri release builds hold `arm64-v8a` only; debug builds add `x86_64`.
+- `Vaults` is the only way to an encrypted workspace. It keeps one `VaultClient` per link token, with the keys in
+  memory; `SessionStore` closes it, under its own lock, whenever a link ends, changes or is wiped, so
+  `VaultHolder` never asks the session while it holds its lock. The app's own lock doesn't close it: a
+  save goes on. Closing it closes every open file and takes the keys from every workspace the app still
+  holds. The keys the app trusts are compiled in from `app/trust/<server>.json`. An empty witness
+  key, or a server that names others, refuses with "update the app"; the app never takes a key from a server.
+- An outcome of the Go library deletes nothing. One about the link becomes an `ApiError` and goes through `judge`
+  like any answer (`VaultOutcome.requireLink`). An error of the library proves nothing about a workspace.
+- An encrypted file is stored encrypted only, in a file without a name, and read piece by piece in
+  memory. Every piece passes `OpenVaultFile.allowed`: the same link, a sign-in in time, and the
+  server's word on this workspace, asked after 5 minutes and at most 10 minutes old (`VaultAccess`). A refusal
+  ends the file for good; no answer only until the next good one. A file that keeps its name isn't used (`unnamed`).
+- Requests for encrypted workspaces have a limit for the whole answer (`Deadline`), not only for a silence.
+- `FloorsStore.phoneId` is this phone's lasting place in the account's record of its devices. It stays with the
+  safety record, so signing in again does not use up another place.
 - A save downloads and checks the file in an unnamed temporary file first, and only then replaces
   the document the user chose (`saveTo`). A failed download changes nothing there, and a save never
   deletes a document: the app can't tell a new one from one that already existed. When the provider

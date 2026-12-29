@@ -2,8 +2,10 @@ package org.kysecurity.drive
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -15,10 +17,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.drive.core.Api
+import org.kysecurity.drive.core.LocalError
+import org.kysecurity.drive.core.ServerTrust
+import org.kysecurity.drive.core.VaultError
+import org.kysecurity.drive.core.VaultKind
 import org.kysecurity.drive.gocore.vaultmobile.Floors
 import org.kysecurity.drive.gocore.vaultmobile.Vaultmobile
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 
 /** The Go library on Android, over a real Keystore. Krotri builds only: `kyFdroid` doesn't carry it. */
 @RunWith(AndroidJUnit4::class)
@@ -38,7 +50,7 @@ class GoCoreTest {
     @Before
     @After
     fun forgetTheRecord() {
-        for (end in listOf("", ".first", ".tmp")) File(app.noBackupFilesDir, floors.name + end).delete()
+        for (end in listOf("", ".first", ".tmp", ".id")) File(app.noBackupFilesDir, floors.name + end).delete()
         if (floors.name in AndroidKeys.aliases()) AndroidKeys.delete(floors.name)
     }
 
@@ -97,6 +109,54 @@ class GoCoreTest {
         assertThrows(Exception::class.java) { Vaultmobile.openAccount(identity, GoFloors(floors)) }
     }
 
+    /** The staging servers' public keys, as `app/trust` has them. */
+    private val trust get() = ServerTrust("https://id.example", InstrumentationRegistry.getInstrumentation().context.assets.open("staging.json").reader().readText())
+
+    /** A key in the Keystore signs what the library hashed; its requests go through the app's own connection. */
+    @Test
+    fun aWorkspaceCheckAsksThroughTheApp() {
+        val key = DeviceSigningKey.create()
+        try {
+            val digest = MessageDigest.getInstance("SHA-256").digest("message".toByteArray())
+            val public = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(key.spki))
+            assertTrue(Signature.getInstance("SHA256withECDSA").run {
+                initVerify(public)
+                update("message".toByteArray())
+                verify(key.signDigest(digest))
+            })
+            val client = checkNotNull(vaultClients).open(identity, floors, driveApi("https://127.0.0.1:1", "kyd_ro.t", key), key, trust)
+            val e = assertThrows(IOException::class.java) { client.check("00000000-0000-4000-8000-000000000001", VaultKind.WORKSPACE, emptyList()) }
+            assertFalse("no answer must stay no answer: $e", e is VaultError || e is LocalError)
+            client.close()
+            val closed = assertThrows(IOException::class.java) { client.check("00000000-0000-4000-8000-000000000001", VaultKind.WORKSPACE, emptyList()) }
+            assertTrue("$closed", closed is VaultError)
+        } finally {
+            AndroidKeys.delete(key.alias)
+        }
+    }
+
+    @Test
+    fun aClientNeedsTheServersKeys() {
+        val key = DeviceSigningKey.create()
+        try {
+            val api = driveApi("https://127.0.0.1:1", "kyd_ro.t", key)
+            assertThrows(VaultError::class.java) { checkNotNull(vaultClients).open(identity, floors, api, key, ServerTrust("https://id.example", "")) }
+        } finally {
+            AndroidKeys.delete(key.alias)
+        }
+    }
+
+    /** How the library gets a downloaded file that has lost its name. */
+    @Test
+    fun aFileWithoutANameOpensAgain() {
+        val named = File.createTempFile("sealed", null, app.cacheDir)
+        RandomAccessFile(named, "rw").use { f ->
+            assertTrue(named.delete())
+            f.write("sealed".toByteArray())
+            ParcelFileDescriptor.dup(f.fd).use { assertEquals("sealed", File("/proc/self/fd/${it.fd}").readText()) }
+        }
+    }
+
     @Test
     fun aRecordThatCannotBeReadIsAnErrorAndNotAFreshStart() {
         val unreadable = object : Floors {
@@ -117,13 +177,15 @@ class GoCoreTest {
         session.save(Session("https://drive.example", "kyd_1", "u1", "ana", "Pixel", "signing-1"), linking = true)
         File(app.noBackupFilesDir, "other").writeText("x")
         File(app.noBackupFilesDir, floors.name + ".tmp").writeText("interrupted")
+        val phone = floors.phoneId()
         assertNotNull(session.load())
         assertTrue("the record alone must not keep an erase unfinished", session.wipe())
         assertNull(session.load())
         assertFalse(session.wiping)
-        assertEquals(listOf(floors.name), app.noBackupFilesDir.list().orEmpty().filter { it.startsWith(floors.name) })
+        assertEquals(listOf(floors.name, floors.name + ".id"), app.noBackupFilesDir.list().orEmpty().filter { it.startsWith(floors.name) }.sorted())
         assertTrue(app.noBackupFilesDir.listFiles().orEmpty().all(FloorsStore::keepsFile))
         assertTrue(AndroidKeys.aliases().all(FloorsStore::keepsKey))
         assertArrayEquals(data, FloorsStore(app, "org-test", "user-test").load())
+        assertEquals(phone, floors.phoneId())
     }
 }

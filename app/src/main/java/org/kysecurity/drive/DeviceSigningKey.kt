@@ -20,10 +20,17 @@ import java.util.UUID
 class DeviceSigningKey private constructor(val alias: String) : DeviceKey {
     override val spki: ByteArray get() = keyStore().getCertificate(alias).publicKey.encoded
 
-    override fun sign(message: ByteArray): ByteArray =
-        Signature.getInstance("SHA256withECDSA").run {
+    override fun sign(message: ByteArray): ByteArray = sign("SHA256withECDSA", message)
+
+    override fun signDigest(digest: ByteArray): ByteArray {
+        require(digest.size == 32) { "not a SHA-256 digest" }
+        return sign("NONEwithECDSA", digest)
+    }
+
+    private fun sign(algorithm: String, data: ByteArray): ByteArray =
+        Signature.getInstance(algorithm).run {
             initSign(keyStore().getKey(alias, null) as PrivateKey)
-            update(message)
+            update(data)
             sign()
         }
 
@@ -38,7 +45,7 @@ class DeviceSigningKey private constructor(val alias: String) : DeviceKey {
                 initialize(
                     KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
                         .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                        .setDigests(KeyProperties.DIGEST_SHA256)
+                        .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_NONE) // none: the Go library hashes itself
                         .build(),
                 )
             }.generateKeyPair()

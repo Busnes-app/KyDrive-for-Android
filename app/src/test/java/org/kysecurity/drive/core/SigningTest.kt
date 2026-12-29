@@ -19,9 +19,11 @@ class SoftwareKey : DeviceKey {
     private val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
     val public: PublicKey get() = pair.public
     override val spki: ByteArray get() = pair.public.encoded
-    override fun sign(message: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run {
+    override fun sign(message: ByteArray): ByteArray = sign("SHA256withECDSA", message)
+    override fun signDigest(digest: ByteArray): ByteArray = sign("NONEwithECDSA", digest)
+    private fun sign(algorithm: String, data: ByteArray) = Signature.getInstance(algorithm).run {
         initSign(pair.private)
-        update(message)
+        update(data)
         sign()
     }
 }

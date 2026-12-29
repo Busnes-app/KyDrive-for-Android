@@ -135,6 +135,10 @@
     <string name="link_changed">Something else changed this phone\'s link in the meantime, so this code didn\'t link it. Use a new code if you still need one.</string>
     <string name="link_other_account">This phone holds another account\'s files. Unlink it in Settings before linking a different account or server.</string>
     <string name="link_refused">%1$s refused to link this phone (error %2$d).</string>
+    <string name="error_content_missing">The server no longer has this file\'s contents. Tell your administrator.</string>
+    <string name="error_outdated_app">This version of %1$s can\'t open these files. Update it, then try again.</string>
+    <string name="error_vault_key">The key to your files can\'t be read right now. Unlock this phone and try again. If this stays, sign in again.</string>
+    <string name="error_vault">This workspace could not be checked right now. Try again shortly.</string>
     <string name="error_local">This phone could not read or store the file. Check its free space and try again.</string>
     <string name="error_save_incomplete">The saved file may be incomplete. Check the free space there and save it again.</string>
     <string name="error_unreachable">Could not reach %1$s. Check the connection and try again.</string>

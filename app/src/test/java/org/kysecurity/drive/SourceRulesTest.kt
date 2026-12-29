@@ -1,9 +1,10 @@
 package org.kysecurity.drive
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.json.JSONObject
 import org.junit.Test
+import org.kysecurity.drive.core.ServerTrust
 import java.io.File
 
 /** Rules from AGENTS.md that a reviewer would otherwise have to remember. Runs from app/. */
@@ -137,9 +138,12 @@ class SourceRulesTest {
                 urls,
             )
             assertEquals("Krotri Account", BuildConfig.ACCOUNT_NAME)
+            val trust = ServerTrust(BuildConfig.IDENTITY_ORIGIN, BuildConfig.VAULT_TRUST)
+            assertEquals(File(if (staging) "trust/staging.json" else "trust/production.json").readText().let { JSONObject(it).getString("witness_key").isNotEmpty() }, trust.ready)
         } else {
             assertEquals(listOf("", "", "", "", "", "https://busnes.app/privacy.html"), urls)
             assertEquals("KyIdentity", BuildConfig.ACCOUNT_NAME)
+            assertEquals("", BuildConfig.VAULT_TRUST)
         }
     }
 

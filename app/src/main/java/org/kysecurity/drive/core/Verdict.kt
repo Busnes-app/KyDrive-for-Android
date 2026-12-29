@@ -42,7 +42,7 @@ enum class Verdict {
  * blocking then, so call it off the main thread.
  */
 fun Api.judge(e: Throwable): Verdict = when {
-    e is TransferError || e is LocalError || e is AnswerTooLarge -> Verdict.OTHER
+    e is TransferError || e is LocalError || e is AnswerTooLarge || e is VaultError -> Verdict.OTHER
     e !is ApiError -> if (e is IOException) Verdict.OUTAGE else Verdict.OTHER
     e.revoked -> probe(e.path).let { others ->
         when {
@@ -56,6 +56,7 @@ fun Api.judge(e: Throwable): Verdict = when {
     e.signInAgain -> Verdict.SIGN_IN
     e.status == 401 -> Verdict.PAUSED
     e.inactive -> Verdict.INACTIVE
+    e.contentMissing -> Verdict.OTHER
     e.status >= 500 || e.status in 300..399 || e.status == 408 || e.status == 429 -> Verdict.OUTAGE
     else -> Verdict.OTHER
 }

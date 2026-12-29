@@ -33,6 +33,7 @@ class SessionStoreTest {
     private lateinit var kept: List<File>
     private lateinit var sealed: File
     private var closed = 0
+    private var vaults = 0
     private var forgotten = 0
 
     @Before
@@ -40,7 +41,7 @@ class SessionStoreTest {
         val (dir, cache, files) = listOf("no_backup", "cache", "files").map { tmp.newFolder(it) }
         kept = listOf(File(dir, "other"), File(cache, "opened"), File(files, "offline")).onEach { it.writeText("x") }
         sealed = File(dir, "session")
-        store = SessionStore(dir, listOf(cache, files), keys, { closed++ }, { forgotten++ })
+        store = SessionStore(dir, listOf(cache, files), keys, { closed++ }, { vaults++ }, { forgotten++ })
         store.save(session)
         SessionStore.cached = null // as in a new process
     }
@@ -68,6 +69,7 @@ class SessionStoreTest {
         assertFalse(sealed.exists())
         assertTrue(kept.all { it.exists() })
         assertEquals("open files are closed, the app lock stays", 1 to 0, closed to forgotten)
+        assertEquals("the vault keys leave the memory", 1, vaults)
     }
 
     @Test
@@ -105,8 +107,10 @@ class SessionStoreTest {
             assertEquals(session, store.load())
         }
         assertNothingDeleted()
+        assertEquals("a refused sign-in closed the workspaces", 0, vaults)
         store.signedIn("kyd_1", next)
         assertEquals(next, store.load())
+        assertEquals("the earlier account's workspaces stayed open", 1, vaults)
     }
 
     @Test
@@ -159,8 +163,13 @@ class SessionStoreTest {
             assertEquals("identity", store.identity(signedIn)?.decodeToString())
         }
         keys.delete("signing-2") // a wipe or a sign-in took it
+        vaults = 0
         assertThrows(LinkChanged::class.java) { store.linked(signedIn.token, byCode) }
         assertEquals(signedIn, store.load())
+        assertEquals(0, vaults)
+        keys.create("signing-2")
+        store.linked(signedIn.token, byCode)
+        assertEquals("the signed-in account's workspaces stayed open", 1, vaults)
     }
 
     @Test
@@ -416,8 +425,10 @@ class SessionStoreTest {
             SessionStore.cached = null
             keys.busy = true
             closed = 0
+            vaults = 0
             assertEquals(Ending.UNFINISHED, store.revoke("kyd_1", wipe))
             assertEquals("open files stayed open", 1, closed)
+            assertEquals("the vault keys stayed in memory", 1, vaults)
             assertNull(store.load())
             assertTrue(sealed.exists())
             keys.busy = false
@@ -501,6 +512,7 @@ class SessionStoreTest {
         assertEquals(emptySet<String>(), keys.held.keys)
         assertFalse(sealed.exists() || kept.any { it.exists() })
         assertEquals(1 to 1, closed to forgotten)
+        assertEquals(1, vaults)
     }
 
     @Test
@@ -541,7 +553,7 @@ class SessionStoreTest {
     fun aPinThatCouldNotBeForgottenKeepsItsKeyAndTheWipeIsNotFinished() {
         val dir = sealed.parentFile!!
         var full = true
-        val store = SessionStore(dir, kept.drop(1).map { it.parentFile!! }, keys, {}, { check(!full) })
+        val store = SessionStore(dir, kept.drop(1).map { it.parentFile!! }, keys, {}, {}, { check(!full) })
         assertFalse("the PIN is still stored", store.wipe())
         assertTrue(store.wiping && File(dir, "wiping").exists())
         assertEquals("nobody could pass the lock", setOf("pin-pepper"), keys.held.keys)
@@ -578,7 +590,7 @@ class SessionStoreTest {
         val seen = mutableListOf<Boolean>()
         val caches = kept.drop(1).map { it.parentFile!! }
         // The app lock is forgotten first of all that can't be taken back.
-        assertTrue(SessionStore(dir, caches, keys, {}, { seen += File(dir, "wiping").exists() && sealed.exists() && "session" in keys.held && kept.all { it.exists() } }).wipe())
+        assertTrue(SessionStore(dir, caches, keys, {}, {}, { seen += File(dir, "wiping").exists() && sealed.exists() && "session" in keys.held && kept.all { it.exists() } }).wipe())
         assertEquals(listOf(true), seen)
     }
 
@@ -628,7 +640,7 @@ class SessionStoreTest {
         val record = File(dir, floors.name)
         var hidden = false
         // Names can be listed, but not what they are, from the moment the wipe is noted.
-        val blind = SessionStore(dir, kept.drop(1).map { it.parentFile!! }, keys, {}, { hidden = dir.setExecutable(false) && !record.exists() })
+        val blind = SessionStore(dir, kept.drop(1).map { it.parentFile!! }, keys, {}, {}, { hidden = dir.setExecutable(false) && !record.exists() })
         val done = try {
             blind.wipe()
         } finally {
