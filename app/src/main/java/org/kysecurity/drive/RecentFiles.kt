@@ -14,9 +14,13 @@ internal class RecentFiles(private val max: Int) {
 
     private val files = LinkedHashMap<String, Kept>()
 
+    /** Perhaps not opened yet by the app it was given to, so it never goes to make room. */
+    private var newest: String? = null
+
     fun add(token: String, file: Closeable) = closing {
         files[token] = Kept(file)
-        trim(newest = token)
+        newest = token
+        trim()
     }
 
     /** Counts one more reader. False when the file has gone. */
@@ -24,15 +28,14 @@ internal class RecentFiles(private val max: Int) {
 
     fun release(token: String) = closing {
         files[token]?.let { it.readers-- }
-        trim(newest = null)
+        trim()
     }
 
     fun drop(token: String) = closing { listOfNotNull(files.remove(token)) }
 
     fun clear() = closing { files.values.toList().also { files.clear() } }
 
-    /** The newest one was never read yet, so it doesn't count as idle. */
-    private fun trim(newest: String?): List<Kept> {
+    private fun trim(): List<Kept> {
         val idle = files.filter { (token, kept) -> kept.readers <= 0 && token != newest }.keys.take(maxOf(files.size - max, 0))
         return idle.mapNotNull(files::remove)
     }

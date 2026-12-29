@@ -185,6 +185,33 @@ class VaultTest {
     }
 
     @Test
+    fun aDownloadTellsHowFarItIsAndEndsWhenToldTo() {
+        headers = mapOf("Kydrive-Vault-Revision" to "e30")
+        body = ByteArray(200_000)
+        val seen = mutableListOf<Long>()
+        RandomAccessFile(tmp.newFile(), "rw").use { f -> api.vaultDownload("v1", "f1", 3, 198_400, f, progress = seen::add) }
+        assertEquals(seen.sorted(), seen)
+        assertEquals(200_000L, seen.last())
+        val e = assertThrows(IllegalStateException::class.java) {
+            RandomAccessFile(tmp.newFile(), "rw").use { f -> api.vaultDownload("v1", "f1", 3, 198_400, f) { error("cancelled") } }
+        }
+        assertEquals("cancelled", e.message)
+    }
+
+    @Test
+    fun theOwnWorkspaceIsThePersonalOneAndNoOther() {
+        fun own(list: String): String? {
+            answer(200, list)
+            return api.personalVault()
+        }
+        val shared = """{"id":"w2","name":"Team","kind":"shared","role":"editor","vault":"v2"}"""
+        fun mine(vault: String) = """{"id":"w1","name":"Mine","kind":"personal","role":"manager"$vault}"""
+        assertEquals("v1", own("[$shared,${mine(""","vault":"v1"""")}]"))
+        for (none in listOf("[]", "[$shared]", "[$shared,${mine("")}]", "[${mine(""","vault":""""")}]", "[${mine(""","vault":null""")}]")) assertNull(none, own(none))
+        assertEquals("GET /api/drive/workspaces", asked.first().substringBefore(" format"))
+    }
+
+    @Test
     fun aDownloadStopsAtTheSizeTheWorkspaceNames() {
         headers = mapOf("Kydrive-Vault-Revision" to "e30")
         for (plain in listOf(0L, 1L, 65_535L, 65_536L, 65_537L)) {

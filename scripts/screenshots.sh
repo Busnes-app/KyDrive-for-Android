@@ -170,6 +170,36 @@ for form in phone tablet; do
     shot shared "Finance"
     tap Team
     shot workspace "Shared plan.pdf"
+    # A signed-in phone's encrypted workspace. This server has no hosted sign-in, so the results are made up.
+    if [ "$brand_profile" = krotri ]; then
+      vault() {
+        adb -s "$serial" shell am force-stop org.kysecurity.drive
+        adb -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity --es screenshot_vault "$1" > /dev/null
+      }
+      vault ok
+      shot vault-files "Draft.docx"
+      tap "Actions for Budget 2026.xlsx"
+      shot vault-actions "Save to this phone"
+      key BACK
+      tap Travel
+      shot vault-folder "Tickets.pdf"
+      vault first
+      shot vault-first "Nothing earlier to compare with"
+      vault ack_required
+      shot vault-restored "This workspace was restored"
+      vault rolled_back
+      shot vault-older "These files are older than before"
+      vault other
+      shot vault-other "This isn"
+      vault sign_in_again
+      shot vault-sign-in "Sign in again"
+      vault shared
+      tap Shared
+      shot vault-shared "Files shared with you open"
+      adb -s "$serial" shell am force-stop org.kysecurity.drive
+      adb -s "$serial" shell am start -W -n org.kysecurity.drive/.MainActivity > /dev/null
+      shot files-again "Budget 2026.xlsx"
+    fi
     tap Settings
     shot settings "Unlink this phone"
     # App lock: choose a PIN, see its settings, then a restart asks for it.

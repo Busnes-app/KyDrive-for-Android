@@ -234,17 +234,20 @@ class MainActivity : SecureActivity() {
         val top = Place(getString(if (forTab == R.id.nav_files) R.string.my_files else R.string.nav_shared), null, sealed = true)
         if (forTab != R.id.nav_files) return Loaded(top, emptyList(), null, session = now, panel = sharedInBrowser)
         val kept = was?.takeIf { it.good(asked) } ?: KeptScreen(Vaults.personal(this, s, accepted, instead), asked)
-        return when (val screen = kept.screen) {
-            is VaultScreen.Panel -> Loaded(top, emptyList(), null, session = now, panel = screen, kept = kept)
-            is VaultScreen.Files -> {
-                val vault = screen.vault
-                val there = path.zipWithNext().all { (up, at) -> vault.list(up.folder).any { it.id == at.folder && it.folder && it.live } }
-                val rows = if (there) vault.list(path.lastOrNull()?.folder.orEmpty()).filter { it.live } else emptyList()
-                Loaded(
-                    top, Row.sorted(rows.map { Row.Sealed(it, it.name ?: getString(R.string.vault_name_unreadable), vault) }), null,
-                    session = now, panel = if (there) null else folderGone, kept = kept, note = screen.note,
-                )
-            }
+        return sealedPlace(top, path, kept, now)
+    }
+
+    /** What [kept] shows at the end of [path]. */
+    private fun sealedPlace(top: Place, path: List<Place>, kept: KeptScreen, now: Session?): Loaded = when (val screen = kept.screen) {
+        is VaultScreen.Panel -> Loaded(top, emptyList(), null, session = now, panel = screen, kept = kept)
+        is VaultScreen.Files -> {
+            val vault = screen.vault
+            val there = path.zipWithNext().all { (up, at) -> vault.list(up.folder).any { it.id == at.folder && it.folder && it.live } }
+            val rows = if (there) vault.list(path.lastOrNull()?.folder.orEmpty()).filter { it.live } else emptyList()
+            Loaded(
+                top, Row.sorted(rows.map { Row.Sealed(it, it.name ?: getString(R.string.vault_name_unreadable), vault) }), null,
+                session = now, panel = if (there) null else folderGone, kept = kept, note = screen.note,
+            )
         }
     }
 
@@ -269,6 +272,10 @@ class MainActivity : SecureActivity() {
         loadJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    // The screenshot server has no hosted sign-in: made-up results of a check, drawn as real ones are.
+                    if (BuildConfig.ALLOW_SCREENSHOTS) intent.getStringExtra("screenshot_vault")?.let {
+                        return@runCatching sealedPlace(Place(getString(R.string.my_files), null, sealed = true), path, KeptScreen(sampleVaultScreen(it), phoneTime(this@MainActivity)), s)
+                    }
                     if (s != null && s.signedIn) {
                         first?.invoke()
                         return@runCatching signedIn(s, forTab, path, was, accepted, other)

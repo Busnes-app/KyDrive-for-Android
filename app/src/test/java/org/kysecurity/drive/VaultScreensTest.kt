@@ -73,7 +73,7 @@ class VaultScreensTest {
     @Test
     fun aRestoredCopyNamesWhoAcceptedTheLossAndWhatIsGone() {
         fun ask(signer: String, notice: String) = refused(
-            "ack_required", ""","acknowledge":{"ack":"r1","signer":"$signer","from":{"sequence":4},"lost":{"sequence":9},"notice":"$notice"}""",
+            "ack_required", ""","ack":"r1","acknowledge":{"signer":"$signer","from":{"sequence":4},"lost":{"sequence":9},"notice":"$notice"}""",
         )
         val ben = ask("ben", "ab".repeat(32))
         assertEquals(Triple(Kind.ASK, Choice.OpenRestored("r1"), Choice.NotNow), Triple(ben.kind, ben.yes, ben.no))
