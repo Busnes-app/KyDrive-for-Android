@@ -55,12 +55,13 @@ private class GoVaultClient(private val account: Account, private val go: Client
 
     /**
      * gomobile hands over only a message, so the cause is taken from where it arose: this phone's storage, the
-     * connection, or the server's last answer.
+     * connection, or the server's last answer. One call at a time, the report too: they share the place
+     * that cause is kept in. [close] waits for none of them.
      */
-    private fun <T> asking(ask: () -> T): T {
+    private fun <T> asking(ask: () -> T): T = synchronized(host) {
         floors.failed = null
         host.failed = null
-        return try {
+        try {
             ask()
         } catch (e: VaultError) {
             throw e
