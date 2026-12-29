@@ -235,9 +235,9 @@ class MainActivity : SecureActivity() {
             setLoading(false)
             if (session != s || demoActive != demo || tab != forTab) return@launch
             result.onSuccess { loaded ->
-                paused = loaded.paused
                 loaded.session?.let { session = it }
                 outageClock(this@MainActivity).answered()
+                paused = loaded.paused ?: timeUp() // the time may have run out while the server answered
                 blocked = loaded.blocked
                 if (place == null && loaded.place != null) stack += if (forTab == R.id.nav_files) loaded.place else loaded.place.copy(title = getString(R.string.nav_shared))
                 adapter.rows = loaded.rows
