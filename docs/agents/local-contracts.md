@@ -78,7 +78,8 @@
   `AccessCheckJob` asks the device route about every hour while there is a link or an unfinished erase, also
   when nobody opens the app and also during a pause. It goes through `failure` like every request, so it
   deletes nothing by itself. Android refuses the job without `ACCESS_NETWORK_STATE` and
-  `RECEIVE_BOOT_COMPLETED`. `keep` reads whether it is needed and schedules or cancels it under one lock.
+  `RECEIVE_BOOT_COMPLETED`. `keep` reads whether it is needed and schedules or cancels it under one lock;
+  every end of a link calls it: a confirmed revocation, the unlink in Settings and the wrong-PIN erase.
   `UpdatedReceiver` starts the app after an update, so the check waits also when nobody opens it.
 - Encrypted workspaces and servers get no readable name, file or content (owner, 2026-12-23). Every
   call on files takes a `PlainWorkspace` (`core/PlainWorkspace.kt`), and only `Drive.plain` makes one,

@@ -3,7 +3,7 @@ Device regressions that need a real Android runtime: app-lock lifecycle, protect
 enforcement, the certificate floor on the app's own HTTPS path, and the sign-in footer as drawn.
 
 # Ownership
-Owns `LockRecreationTest`, `CertFloorDeviceTest` and `SignInFooterTest`, and future tests requiring a real Activity
+Owns `LockRecreationTest`, `CertFloorDeviceTest`, `SignInFooterTest`, `PinFieldTest` and `SaveAsTest`, and future tests requiring a real Activity
 lifecycle or the platform's own TLS stack.
 
 Also owns `app/src/androidTestKrotri/`: `GoCoreTest`, the Go library over a real Keystore and a sign-in saved
