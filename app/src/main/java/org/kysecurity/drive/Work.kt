@@ -116,6 +116,7 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
     val revoked = judged == Verdict.UNLINKED || judged == Verdict.WIPE
     // Trouble here must not end the job, nor be reported as done: every load goes on with it.
     val ending = if (!revoked) null else runCatching { SessionStore(context).revoke(session.token, judged == Verdict.WIPE) }.getOrDefault(Ending.UNFINISHED)
+    if (revoked) AccessCheckJob.keep(context.applicationContext)
     val unfinished = ending == Ending.UNFINISHED
     val mine = current(context, session)
     val verdict = judged.settled(ending == Ending.OTHER_LINK || replaced(context, session), unfinished)
@@ -195,9 +196,9 @@ fun privateText(context: Context, value: String): EditText = EditText(context).a
 
 /** A PIN field: digits, hidden, and kept out of the keyboard's learning like [privateText]. */
 fun privatePin(context: Context): EditText = EditText(context).apply {
+    // This makes it one line too. Setting isSingleLine afterwards would show the digits.
     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
     imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_DONE
-    isSingleLine = true
     filters = arrayOf(android.text.InputFilter.LengthFilter(org.kysecurity.drive.lock.PinPolicy.MAX_LENGTH))
 }
 

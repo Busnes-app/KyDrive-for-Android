@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3 — pending
+
+- PIN fields show dots instead of the digits.
+- The hourly check whether this phone is still linked ends together with the link, not up to an hour later.
+
 ## 0.1.2 — pending
 
 - The app says when a workspace is encrypted, and stops before sending to it. It shows "This

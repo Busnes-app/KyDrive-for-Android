@@ -1,7 +1,7 @@
 # Versions and releases
 
 Krotri Drive for Android has no published user release yet. Its current development version is
-`0.1.2`, with Android `versionCode` 3. Identify a development build by its full Git
+`0.1.3`, with Android `versionCode` 4. Identify a development build by its full Git
 commit ID as well as its display version.
 
 The human-written [changelog](https://github.com/Busnes-app/KyDrive-for-Android/blob/main/CHANGELOG.md)
