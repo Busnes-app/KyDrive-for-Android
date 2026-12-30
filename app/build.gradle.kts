@@ -186,6 +186,8 @@ android {
         // app. A sign-in comes back to it only when it is signed with the key those servers name.
         create("staging") {
             initWith(getByName("debug"))
+            // Never this computer's own debug key by accident: the APK comes out unsigned.
+            signingConfig = null
             applicationIdSuffix = ".github.staging"
             buildConfigField("String", "HOSTED_SERVER", "\"https://$stagingHost\"")
             buildConfigField("String", "IDENTITY_ORIGIN", "\"https://id.staging.krotri.app\"")
