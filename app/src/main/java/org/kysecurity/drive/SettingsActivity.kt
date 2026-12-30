@@ -53,6 +53,19 @@ class SettingsActivity : SecureActivity() {
         }
     }
 
+    /** Android puts back what the controls showed before, which nobody chose now: it changes nothing and asks nothing. */
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        syncing = true
+        super.onRestoreInstanceState(savedInstanceState)
+        syncing = false
+    }
+
+    /** The unlock screen in front of this one can have turned the fingerprint off, and Android's settings can add or remove one. */
+    override fun onResume() {
+        super.onResume()
+        syncSecurity()
+    }
+
     private fun showAccount() {
         val store = SessionStore(this)
         val s = store.load()

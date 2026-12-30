@@ -7,6 +7,8 @@
 - PIN fields show dots instead of the digits.
 - Saving a file a second time keeps its ending: "Plan (1).txt", not "Plan.txt (1)".
 - The hourly check whether this phone is still linked ends together with the link, not up to an hour later.
+- Settings shows whether fingerprint or face unlock is on each time you return to it. After a fingerprint was
+  added, the switch could still say "on" until Settings was opened again.
 
 ## 0.1.2 — pending
 
