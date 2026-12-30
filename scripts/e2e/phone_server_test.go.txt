@@ -37,6 +37,7 @@ import (
 	"github.com/Busnes-app/ky-primitives/xwing"
 	"github.com/Busnes-app/kydrive-server/internal/api"
 	"github.com/Busnes-app/kydrive-server/internal/config"
+	"github.com/Busnes-app/kydrive-server/internal/drive"
 	"github.com/Busnes-app/kydrive-server/internal/store"
 	"github.com/Busnes-app/kydrive-server/internal/vault"
 	"github.com/Busnes-app/kydrive-server/pkg/vaultclient"
@@ -109,7 +110,8 @@ func newPhoneServer(t *testing.T, origin string) (*phoneServer, []byte) {
 	m := setupMultiServer(t)
 	m.cfg.Database.PeopleFolders = true // read when the store opens, so it is opened once more
 	m.st = must(store.Open(t.Context(), m.cfg.Database, m.cfg.Security.EncryptionKey))
-	t.Cleanup(func() { _ = m.st.Close() })
+	t.Cleanup(closing(m.st))
+	drive.AdmitOlderProgramsForTest(m.st.Drive(), true) // the browsers of the setup are linked programs that write
 	m, f := multiSSOWith(t, m)
 	s := &phoneServer{t: t, f: f, m: m, origin: origin, org: uuid.NewString(), user: "usr_phone", id: must(vaultclient.GenerateIdentity()), served: map[string]string{},
 		subkey: make([]byte, 32), files: map[string]int64{}}
@@ -175,10 +177,15 @@ func newPhoneServer(t *testing.T, origin string) (*phoneServer, []byte) {
 	s.save(s.create(vault.FileItem, "Long.bin", folder), longFile())
 	s.share(friend, friendID)
 
+	// The app gets a store of its own, where a hosted server's rule for programs holds.
+	m.st = must(store.Open(t.Context(), m.cfg.Database, m.cfg.Security.EncryptionKey))
+	t.Cleanup(closing(m.st))
 	m.cfg.SSO.KySignOnClientID = "kydrive" // the client the app names; the helpers above know only "client"
 	m.srv = api.NewServer(m.cfg, m.st)
 	return s, must(json.Marshal(map[string]any{"witness_key": b64(key), "seen_witness_key": b64(seenKey), "deployment": "e2e", "notice_keys": []string{b64(notices)}}))
 }
+
+func closing(st store.Store) func() { return func() { _ = st.Close() } }
 
 const friend = "usr_friend"
 
