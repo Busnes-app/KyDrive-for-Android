@@ -3,7 +3,10 @@ package org.kysecurity.drive
 import android.app.job.JobScheduler
 import android.content.Context
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.system.ErrnoException
+import android.system.Os
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,8 +27,10 @@ import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.VaultItem
 import org.kysecurity.drive.core.judge
 import org.kysecurity.drive.core.saveVaultFile
+import org.kysecurity.drive.lock.Lock
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CancellationException
@@ -168,11 +173,30 @@ class EndToEndTest {
         val vault = files() // the record stayed, so there is nothing to ask
         Vaults.open(app, s, vault, vault.plan()).use { assertEquals("the second plan", it.text()) }
 
+        // What another app holds open ends with a lock, and with the link. Read far behind what Android may have fetched already.
+        fun handedOut() = OpenProvider.uri(app, s, "Long.bin", Vaults.open(app, s, vault, vault.long()))
+        fun ParcelFileDescriptor.at(offset: Int) = ByteArray(1).also { assertEquals(1, Os.pread(fileDescriptor, it, 0, 1, offset.toLong())) }[0]
+        val locked = handedOut()
+        app.contentResolver.openFileDescriptor(locked, "r")!!.use { open ->
+            assertEquals(longFile[0], open.at(0))
+            Lock.app.setPin("13572468".toCharArray(), Lock.app.entered())
+            assertEquals("a PIN alone closes nothing", longFile[1 shl 20], open.at(1 shl 20))
+            Lock.app.lockNow()
+            assertThrows(ErrnoException::class.java) { open.at(3 shl 20) }
+            Lock.app.disable()
+            assertThrows("nor after unlocking", ErrnoException::class.java) { open.at(3 shl 20) }
+            assertThrows(FileNotFoundException::class.java) { app.contentResolver.openFileDescriptor(locked, "r") }
+        }
+        val open = app.contentResolver.openFileDescriptor(handedOut(), "r")!!
+        assertEquals(longFile[0], open.at(0))
         val jobs = app.getSystemService(JobScheduler::class.java)
         assertNotNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
+
         e2e("revoke", s.deviceId)
         val ended = failure(app, s, assertThrows(Exception::class.java) { screen() })
         assertEquals(Verdict.UNLINKED, ended.verdict)
+        assertThrows(ErrnoException::class.java) { open.at(3 shl 20) }
+        open.close()
         assertNull("nothing is left to ask about", jobs.getPendingJob(AccessCheckJob.JOB_ID))
         assertNull(SessionStore(app).load())
         assertFalse(s.keyAlias in AndroidKeys.aliases())
