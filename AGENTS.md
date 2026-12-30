@@ -169,6 +169,7 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
   `PlainWorkspace`; `EncryptedRulesTest` keeps `Session.drive` and `Drive.plain` the only ways in.
 - `NativeSignInTest` and `SignInFlowTest` replay `app/src/test/resources/signin/answers.json`, recorded from the real server code; record
   a changed route again, never write a body by hand. `GoCoreTest` covers the library's half on a device.
+- `Api` names the format on every `/api/vault…` request, because KyDrive refuses one without it. `NativeAnswers` refuses it too: keep that when you add a route.
 - `PinnedTlsTest` runs `Api` against a local HTTPS server whose CA only the test trusts and
   proves a wrong leaf fails the handshake with nothing sent, and the rollover rules end to end.
 - `checkGoCorePin` fails unless the Go library was built from the committed `gocore/kydrive-server` commit; packaging a

@@ -143,9 +143,6 @@ interface PlainFile : Closeable {
     }
 }
 
-private const val FORMAT = "KyDrive-Vault-Format"
-private val vaultHeaders = mapOf(FORMAT to "2")
-
 /**
  * The vault the server names for the account's own workspace, or null when it names none. It is only the
  * server's word: `Vaults` compares it with the one this phone knows.
@@ -158,7 +155,7 @@ internal fun Api.personalVault(ms: Long = Api.SOON_MS): String? {
 
 /** Asks whether this phone may still read [vault]. Returns only for the server's yes. */
 internal fun Api.vaultAccess(vault: String, ms: Long = Api.SOON_MS): Unit = Deadline(ms).use { deadline ->
-    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/notices", vaultHeaders, deadline = deadline)
+    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/notices", deadline = deadline)
     try {
         if (conn.responseCode != 200) throw Api.error(conn, deadline::check)
     } finally {
@@ -206,7 +203,7 @@ internal fun Api.vaultDownload(
     vault: String, file: String, number: Long, plain: Long, into: RandomAccessFile, ms: Long = downloadMs(sealedSize(plain)), progress: (Long) -> Unit = {},
 ): ByteArray = Deadline(ms).use { deadline ->
     require(number > 0 && plain >= 0)
-    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/files/${Api.enc(file)}/versions/$number", vaultHeaders, deadline = deadline)
+    val conn = open("GET", "/api/vaults/${Api.enc(vault)}/files/${Api.enc(file)}/versions/$number", deadline = deadline)
     try {
         if (conn.responseCode != 200) throw Api.error(conn, deadline::check)
         val manifest = conn.getHeaderField("Kydrive-Vault-Revision") ?: throw TransferError("the file came without its manifest")

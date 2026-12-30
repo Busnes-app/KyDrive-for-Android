@@ -294,7 +294,32 @@ func (s *phoneServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case mode == "stalled" && strings.Contains(path, "/versions/"):
 		w = &stalling{ResponseWriter: w, r: r}
 	}
-	s.m.srv.ServeHTTP(w, r)
+	answer := &recording{ResponseWriter: w, status: http.StatusOK}
+	s.m.srv.ServeHTTP(answer, r)
+	if answer.status >= 300 {
+		fmt.Printf("%s %s: %d %s\n", r.Method, path, answer.status, answer.start)
+	}
+}
+
+// recording keeps what the log says about a refused request.
+type recording struct {
+	http.ResponseWriter
+	status int
+	start  []byte
+}
+
+func (w *recording) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *recording) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *recording) Write(b []byte) (int, error) {
+	if w.status >= 300 && len(w.start) == 0 {
+		w.start = append(w.start, b[:min(len(b), 200)]...)
+	}
+	return w.ResponseWriter.Write(b)
 }
 
 // stalling sends the first piece of an answer and then nothing until the phone hangs up.

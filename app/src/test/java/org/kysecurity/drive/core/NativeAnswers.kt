@@ -17,7 +17,8 @@ internal class NativeAnswers : AutoCloseable {
         createContext("/") { ex ->
             val route = "${ex.requestMethod} ${ex.requestURI.path}"
             asked += Asked(route, ex.requestBody.readBytes().decodeToString(), ex.requestHeaders.entries.associate { it.key.lowercase() to it.value.first() })
-            val next = routes[route]?.let { if (it.size > 1) it.removeAt(0) else it.single() } ?: (418 to "no answer for $route")
+            val next = if (ex.requestURI.path.startsWith("/api/vault") && ex.requestHeaders.getFirst("KyDrive-Vault-Format") != "2") NO_FORMAT
+                else routes[route]?.let { if (it.size > 1) it.removeAt(0) else it.single() } ?: (418 to "no answer for $route")
             val bytes = next.second.toByteArray()
             ex.sendResponseHeaders(next.first, if (bytes.isEmpty()) -1 else bytes.size.toLong())
             ex.responseBody.use { it.write(bytes) }
@@ -39,6 +40,8 @@ internal class NativeAnswers : AutoCloseable {
     override fun close() = server.stop(0)
 
     companion object {
+        /** What every route for encrypted files says to a request that doesn't name the format. */
+        private val NO_FORMAT = 400 to """{"error":"The server was updated after this page was opened. Reload the page to open encrypted files."}"""
         const val START = "POST /api/sso/kysignon/native/start"
         const val EXCHANGE = "POST /api/sso/kysignon/native/exchange"
         const val BINDING = "POST /api/sso/kysignon/native/binding"
