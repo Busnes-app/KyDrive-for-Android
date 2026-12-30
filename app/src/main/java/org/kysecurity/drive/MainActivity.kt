@@ -117,7 +117,7 @@ class MainActivity : SecureActivity() {
     // Registered before STARTED. A null result is a cancelled scan or picker.
     private val scanner = registerForActivityResult(ScanContract()) { result -> result.contents?.let(::scanned) }
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> upload(uris) }
-    private val saver = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+    private val saver = registerForActivityResult(SaveAs()) { uri ->
         val save = saving ?: return@registerForActivityResult
         saving = null
         if (uri != null) save(uri)
@@ -1098,6 +1098,11 @@ class MainActivity : SecureActivity() {
     private fun snack(text: String) {
         Snackbar.make(findViewById(R.id.title), text, Snackbar.LENGTH_LONG).show()
     }
+}
+
+/** Asks where to save the file of a name, as that name's own type: a second copy is then "Plan (1).txt", not "Plan.txt (1)". */
+internal class SaveAs : ActivityResultContracts.CreateDocument("application/octet-stream") {
+    override fun createIntent(context: Context, input: String): Intent = super.createIntent(context, input).setType(OpenProvider.mimeType(input))
 }
 
 /** The chosen document's current byte length, when the provider reports one; null otherwise. */
