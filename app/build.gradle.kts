@@ -44,9 +44,9 @@ fun brandDefaultThemePair(brand: Map<String, Any>, profile: String): String {
     }
 }
 
-/** The keys an app trusts for encrypted workspaces, from `app/trust`, as JSON in a Java string. Empty ones open none. */
-fun vaultTrust(server: String): String {
-    val keys = groovy.json.JsonSlurper().parseText(providers.fileContents(layout.projectDirectory.file("trust/$server.json")).asText.get())
+/** The keys an app trusts for encrypted workspaces, from the JSON file [path], as JSON in a Java string. Empty ones open none. */
+fun vaultTrust(path: String): String {
+    val keys = groovy.json.JsonSlurper().parseText(providers.fileContents(layout.projectDirectory.file(path)).asText.get())
     return "\"" + groovy.json.JsonOutput.toJson(keys).replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }
 
@@ -72,7 +72,7 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(profile: Strin
     buildConfigField("String", "HOSTED_SERVER", if (krotri) "\"https://$hostedHost\"" else "\"\"")
     // Where a sign-in's page must be, and the host whose link ends it (src/krotri/AndroidManifest.xml).
     buildConfigField("String", "IDENTITY_ORIGIN", if (krotri) "\"https://id.krotri.app\"" else "\"\"")
-    buildConfigField("String", "VAULT_TRUST", if (krotri) vaultTrust("production") else "\"\"")
+    buildConfigField("String", "VAULT_TRUST", if (krotri) vaultTrust("trust/production.json") else "\"\"")
     if (krotri) manifestPlaceholders["signInHost"] = hostedHost
     buildConfigField("String", "REVIEW_PAIR_URL", if (krotri) "\"https://id.demo.krotri.app/review/pair\"" else "\"\"")
     buildConfigField("String", "REVIEW_APP_ORIGIN", if (krotri) "\"https://drive.demo.krotri.app\"" else "\"\"")
@@ -169,15 +169,29 @@ android {
             // Screenshot capture only: ./gradlew :app:assembleDebug -PallowScreenshots=true
             val allowScreenshots = project.findProperty("allowScreenshots") == "true"
             buildConfigField("boolean", "ALLOW_SCREENSHOTS", allowScreenshots.toString())
+            // EndToEndTest only (scripts/e2e): the hosted service is the test server that wrote these files.
+            // The address is the emulator's own name for its computer, so no such build can name a real server.
+            providers.gradleProperty("e2eServer").orNull?.let { dir ->
+                fun written(name: String) = File(dir, name).readText().trim()
+                val local = Regex("""https?://(10\.0\.2\.2|127\.0\.0\.1):\d+""")
+                val origins = mapOf("HOSTED_SERVER" to written("origin"), "IDENTITY_ORIGIN" to written("identity"))
+                for ((field, origin) in origins) {
+                    require(local.matches(origin)) { "not a test server: $origin" }
+                    buildConfigField("String", field, "\"$origin\"")
+                }
+                buildConfigField("String", "VAULT_TRUST", vaultTrust(File(dir, "trust.json").absolutePath))
+            }
         }
         // A debug build for the staging servers, krotriGithub only. It installs next to the released
         // app. A sign-in comes back to it only when it is signed with the key those servers name.
         create("staging") {
             initWith(getByName("debug"))
+            // Never this computer's own debug key by accident: the APK comes out unsigned.
+            signingConfig = null
             applicationIdSuffix = ".github.staging"
             buildConfigField("String", "HOSTED_SERVER", "\"https://$stagingHost\"")
             buildConfigField("String", "IDENTITY_ORIGIN", "\"https://id.staging.krotri.app\"")
-            buildConfigField("String", "VAULT_TRUST", vaultTrust("staging"))
+            buildConfigField("String", "VAULT_TRUST", vaultTrust("trust/staging.json"))
             manifestPlaceholders["signInHost"] = stagingHost
         }
         release {

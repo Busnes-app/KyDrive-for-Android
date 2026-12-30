@@ -7,10 +7,13 @@ Owns `LockRecreationTest`, `CertFloorDeviceTest` and `SignInFooterTest`, and fut
 lifecycle or the platform's own TLS stack.
 
 Also owns `app/src/androidTestKrotri/`: `GoCoreTest`, the Go library over a real Keystore and a sign-in saved
-and restored around the browser, in Krotri builds only.
+and restored around the browser, and `EndToEndTest`, the app against a real KyDrive server, in Krotri builds only.
 
 # Local Contracts
 - `GoCoreTest` uses a made-up identity of no account and deletes the safety records it wrote.
+- `EndToEndTest` is one story in steps: `scripts/e2e/run.sh` runs each in a new process, in its order, on a fresh
+  app and a fresh server. A step that kills the app sends status 7 first. Without the argument `e2e` all are skipped;
+  with it, a build without the server's address fails.
 - Use a disposable emulator and synthetic in-memory lock state; restore the process singleton
   after each test.
 - Block derivation deterministically so the replacement activity starts before stale setup
@@ -39,6 +42,8 @@ and restored around the browser, in Krotri builds only.
 - `./gradlew connectedDebugAndroidTest -PscreenshotCa=app/src/test/resources/tls/ca.pem
   -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.drive.CertFloorDeviceTest`
   (`ci-tls-floor`, API 36), which fails if the tests skipped.
+- `scripts/e2e/server.sh start DIR`, a build with `-Pe2eServer=DIR -PscreenshotCa=DIR/ca.pem`, then
+  `scripts/e2e/run.sh` (`ci-end-to-end`, API 36), which fails unless every step passed.
 
 # Child DOX Index
 None.

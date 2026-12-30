@@ -80,7 +80,8 @@ workspace list again before each further piece. An upload that ends this way is 
 
 ## Encrypted files
 
-A signed-in phone never uses the plain file routes. Its requests carry `KyDrive-Vault-Format: 2`.
+A signed-in phone never uses the plain file routes. Its requests to
+`/api/vault…` carry `KyDrive-Vault-Format: 2`; the server refuses them without it.
 
 | Operation | Request |
 |---|---|

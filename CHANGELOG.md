@@ -27,6 +27,7 @@
 - While an organization is stopped, the app says "Your organization isn't active right now", closes
   files open in other apps and offers only **Try again**. Nothing is deleted and the phone stays
   linked. An upload that was under way ends and has to be started again.
+- A list from the server in a form the app can't read counts as a lost connection, like any other unusable answer.
 - An unexpected server answer no longer deletes anything on the phone. A revocation is confirmed
   with a second request first. With an erase it removes everything as before; without one it
   removes only the link and its keys. Any other refusal, or 24 hours without an answer, pauses

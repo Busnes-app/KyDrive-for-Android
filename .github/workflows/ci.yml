@@ -312,6 +312,64 @@ jobs:
           name: tls-floor-results
           path: app/build/outputs/androidTest-results/
 
+  # The app against the pinned KyDrive server with an encrypted workspace, killed on the way three times.
+  end-to-end:
+    name: ci-end-to-end
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PUSH_RELAY_URL: ''
+      APNS_RELAY_URL: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: ./.github/actions/gocore
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: tune Gradle memory and parallelism for CI
+        run: mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}" && printf 'org.gradle.parallel=true\norg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8\nsystemProp.org.gradle.internal.repository.max.tentatives=6\nsystemProp.org.gradle.internal.repository.initial.backoff=2000\n' > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+      # First: the app is built with this server's address, keys and certificate.
+      - name: start the KyDrive server
+        run: scripts/e2e/server.sh start /tmp/e2e
+      # Builds both APKs while the system image restores and the emulator boots.
+      - name: assemble the test APKs in the background
+        run: |
+          nohup sh -c './gradlew :app:assembleKrotriPlayDebug :app:assembleKrotriPlayDebugAndroidTest -Pe2eServer=/tmp/e2e -PscreenshotCa=/tmp/e2e/ca.pem > /tmp/assemble.log 2>&1; echo $? > /tmp/assemble.rc' > /dev/null 2>&1 &
+      - name: cache Android API 36 emulator system image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /usr/local/lib/android/sdk/system-images/android-36/google_apis/x86_64
+          key: android-sysimg-api36-google_apis-x86_64-v1
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # shared with KyPost for Android
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            while [ ! -f /tmp/assemble.rc ]; do sleep 1; done
+            cat /tmp/assemble.log
+            if [ "$(cat /tmp/assemble.rc)" != 0 ]; then echo "assembling the test APKs failed" >&2; exit 1; fi
+            scripts/e2e/run.sh
+      - name: the server's log
+        if: failure()
+        run: tail -n 200 /tmp/e2e/server.log
+
   instrumented:
     name: ci-lock-recreation
     if: github.event.pull_request.draft != true
@@ -370,7 +428,7 @@ jobs:
 
   unit:
     name: ci-unit
-    needs: [unit-tests, fuzz, release-build, real-server, tls-floor, instrumented]
+    needs: [unit-tests, fuzz, release-build, real-server, tls-floor, end-to-end, instrumented]
     if: (always()) && github.event.pull_request.draft != true
     permissions: {}
     runs-on: ubuntu-latest

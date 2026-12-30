@@ -220,6 +220,7 @@ class Api(
             conn.readTimeout = 60_000
             conn.setRequestProperty("Accept", "application/json")
             if (credentials) token?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
+            if (path.startsWith("/api/vault")) conn.setRequestProperty("KyDrive-Vault-Format", "2") // KyDrive answers none of them without it
             headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             if (credentials && token != null && key != null) {
                 RequestSigning.headers(key, origin, method, url.file, headers, body ?: ByteArray(0), off, len).forEach { (k, v) -> conn.setRequestProperty(k, v) }

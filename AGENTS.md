@@ -151,6 +151,12 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
   `KYDRIVE_SERVER_BIN` names a built binary, and is skipped otherwise. The `ci-real-server`
   job builds the pinned commit in `.github/workflows/ci.yml` and fails if the test skipped.
   Bump that pin when the app needs a newer route.
+- `EndToEndTest` runs everything below the screens against the server pinned in `gocore/kydrive-server`, with an
+  encrypted workspace and a folder shared by a friend: sign-in, folders, open, save, old and missing answers, revocation, and the app killed
+  during a sign-in, a download and an erase. `ci-end-to-end` starts that server (`scripts/e2e/server.sh`),
+  builds with `-Pe2eServer` and `-PscreenshotCa`, and runs `scripts/e2e/run.sh`; every other run skips the test.
+  Not covered: the screens, a real browser and KyIdentity. The server's part, `phone_server_test.go.txt`, uses that repository's
+  own test helpers, so moving the submodule can break it.
 - Unit tests run on the JUnit Platform: JUnit 4 tests through the vintage engine, Jazzer
   `@FuzzTest`s (Java, so Jazzer and Scorecard find them) through Jupiter. A plain run replays
   each fuzz test's inputs in `app/src/test/resources/.../<Class>Inputs/<method>/`; `ci-fuzz`
@@ -163,6 +169,7 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
   `PlainWorkspace`; `EncryptedRulesTest` keeps `Session.drive` and `Drive.plain` the only ways in.
 - `NativeSignInTest` and `SignInFlowTest` replay `app/src/test/resources/signin/answers.json`, recorded from the real server code; record
   a changed route again, never write a body by hand. `GoCoreTest` covers the library's half on a device.
+- `Api` names the format on every `/api/vault…` request, because KyDrive refuses one without it. `NativeAnswers` refuses it too: keep that when you add a route.
 - `PinnedTlsTest` runs `Api` against a local HTTPS server whose CA only the test trusts and
   proves a wrong leaf fails the handshake with nothing sent, and the rollover rules end to end.
 - `checkGoCorePin` fails unless the Go library was built from the committed `gocore/kydrive-server` commit; packaging a

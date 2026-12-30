@@ -1,0 +1,423 @@
+package api_test
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	stdcrypto "crypto"
+
+	"github.com/Busnes-app/ky-primitives/hybridsig"
+	"github.com/Busnes-app/ky-primitives/keyringhandoff"
+	"github.com/Busnes-app/ky-primitives/xwing"
+	"github.com/Busnes-app/kydrive-server/internal/api"
+	"github.com/Busnes-app/kydrive-server/internal/config"
+	"github.com/Busnes-app/kydrive-server/internal/store"
+	"github.com/Busnes-app/kydrive-server/internal/vault"
+	"github.com/Busnes-app/kydrive-server/pkg/vaultclient"
+	"github.com/google/uuid"
+)
+
+// The name the emulator has for the computer it runs on.
+const e2eHost = "10.0.2.2"
+
+// phoneServer is a hosted KyDrive for EndToEndTest of the Android app: one organisation with one person,
+// whose own encrypted workspace has a folder and files, and a friend, who shares a folder with them. KyDrive, both witnesses and the cryptography are
+// the real ones. KyIdentity is this package's stand-in, and the browser is browser below.
+type phoneServer struct {
+	t      *testing.T
+	f      *fakeKySignOn
+	m      *multiAPI
+	r      recoveryFixture
+	origin string
+	org    string
+	user   string
+	mgr    *signer
+	id     *vaultclient.Identity
+	subkey []byte // KyDrive's key in the person's keyring
+	vault  string
+	files  map[string]int64 // versions by file ID
+	plan   string
+
+	mu     sync.Mutex
+	mode   string // what the server does wrong now, "" for nothing
+	oldLog []byte // the change log as it was at the last /e2e/remember
+}
+
+// TestPhoneServer serves until its time is over. It writes what the app has to be built with into
+// KY_E2E_DIR, the file "ready" last.
+func TestPhoneServer(t *testing.T) {
+	dir := os.Getenv("KY_E2E_DIR")
+	if dir == "" {
+		t.Skip("only for the Android app's end-to-end test")
+	}
+	plain := must(net.Listen("tcp", "127.0.0.1:0"))
+	origin := fmt.Sprintf("https://%s:%d", e2eHost, plain.Addr().(*net.TCPAddr).Port)
+	s, trust := newPhoneServer(t, origin)
+	cert, ca := e2eCertificate()
+	for name, data := range map[string][]byte{"trust.json": trust, "origin": []byte(origin), "identity": []byte(s.f.issuer), "ca.pem": ca} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	web := &http.Server{Handler: s, ReadHeaderTimeout: time.Minute}
+	go func() {
+		_ = web.Serve(tls.NewListener(plain, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}))
+	}()
+	defer web.Close()
+	if err := os.WriteFile(filepath.Join(dir, "ready"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range time.Tick(time.Minute) { // until the test's time limit; KyIdentity renews these in a real install
+		s.sql(`UPDATE drive_orgs SET grant_expires=unixepoch()+900 WHERE id=?`, s.org)
+		s.sql(`UPDATE server_settings SET value=CAST(unixepoch()+86400 AS TEXT) WHERE key='orgs_fresh_until'`)
+	}
+}
+
+func newPhoneServer(t *testing.T, origin string) (*phoneServer, []byte) {
+	t.Helper()
+	m := setupMultiServer(t)
+	m.cfg.Database.PeopleFolders = true // read when the store opens, so it is opened once more
+	m.st = must(store.Open(t.Context(), m.cfg.Database, m.cfg.Security.EncryptionKey))
+	t.Cleanup(func() { _ = m.st.Close() })
+	m, f := multiSSOWith(t, m)
+	s := &phoneServer{t: t, f: f, m: m, origin: origin, org: uuid.NewString(), user: "usr_phone", id: must(vaultclient.GenerateIdentity()),
+		subkey: make([]byte, 32), files: map[string]int64{}}
+	_, _ = rand.Read(s.subkey)
+	recordOrgs(t, m.st.Drive(), m.db, s.org)
+	s.sql(`INSERT INTO users(id,username,email,role,status,sso_provider,sso_subject,created_at,updated_at,org_id) VALUES(?,'phone','phone@local.test','user','active','kysignon','phone',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?)`, s.user, s.org)
+
+	witness := func(publisher *hybridsig.PrivateKey) (*vault.Witness, *hybridsig.PrivateKey, string) {
+		key := must(hybridsig.Generate())
+		w := must(vault.InitializeWitness(t.Context(), filepath.Join(t.TempDir(), "witness.db"), witnessMarker(t), key, publisher.Public()))
+		t.Cleanup(func() { w.Close() })
+		at := httptest.NewServer(w.Handler())
+		t.Cleanup(at.Close)
+		return w, key, at.URL
+	}
+	publisher, records, notices := must(hybridsig.Generate()), must(hybridsig.Generate()), must(hybridsig.Generate())
+	w, key, address := witness(publisher)
+	_, seenKey, seenAddress := witness(records)
+	m.cfg.Vault = config.VaultConfig{Publisher: publisher, Witness: key.Public(), WitnessURL: address, SeenWitness: seenKey.Public(), SeenWitnessURL: seenAddress,
+		Deployment: "e2e", RestoreKeys: []*hybridsig.PublicKey{notices.Public()}}
+	m.cfg.SSO.Enabled, m.cfg.Server.AppURL, m.cfg.Server.AndroidAssetLinks = true, origin, assetLinks
+	record := &recordServer{t: t, origin: f.issuer, token: "access-one", sub: "phone", publisher: records, pins: map[string][2]int64{}, pageSize: 64}
+	var one sync.Mutex
+	f.org = s.org
+	f.seen = func(w http.ResponseWriter, r *http.Request) {
+		one.Lock()
+		defer one.Unlock()
+		record.ServeHTTP(w, r)
+	}
+	f.token = func() {
+		f.tokens = []map[string]any{{"access_token": "access-one", "refresh_token": "refresh-one", "expires_in": 3600}}
+	}
+
+	// The person's own browser, before the phone: the key, its recovery copy, the workspace and its files.
+	m.srv = api.NewServer(m.cfg, m.st)
+	cookie := sessionCookie(ssoLogin(t, m.srv, f, "phone", "sid-browser"))
+	if cookie == nil {
+		t.Fatal("the browser got no session")
+	}
+	stepUpSession(t, m.st, cookie, "")
+	s.mgr = linkSigned(t, m.srv, cookie, api.DeviceOriginForTest(m.srv))
+	b64 := func(k *hybridsig.PrivateKey) string { return base64.StdEncoding.EncodeToString(k.Public().Bytes()) }
+	s.r = recoveryFixture{t: t, srv: m.srv, witness: w, wkey: b64(key)}
+	recovery := must(vaultclient.GenerateRecoveryKey())
+	upload := must(vaultclient.RegisterRecovery(s.org, s.user, s.id, recovery))
+	s.r.do(s.mgr, "PUT", "/api/vault-keys", s.id.PublicKey(), 204)
+	s.r.do(s.mgr, "POST", "/api/vault-recovery", map[string]any{"record": upload.Record, "copy": upload.Copy, "keyring_envelope": s.envelope(recovery.String())}, 204)
+	workspace := must(m.st.Drive().EnsurePersonalWorkspace(t.Context(), s.user))
+	create := must(must(vaultclient.NewSession(s.user, s.org, s.id)).CreateVault(vault.Workspace))
+	s.vault = create.Vault
+	s.r.do(s.mgr, "POST", "/api/vaults/"+s.vault+"/records", create, 200)
+	s.r.do(s.mgr, "PUT", "/api/vaults/"+s.vault+"/workspace", map[string]any{"workspace": workspace}, 204)
+	folder := s.create(vault.FolderItem, "Papers", "")
+	s.plan = s.create(vault.FileItem, "Plan.txt", "")
+	s.save(s.plan, []byte("the first plan"))
+	s.save(s.create(vault.FileItem, "Long.bin", folder), longFile())
+	s.share()
+
+	m.cfg.SSO.KySignOnClientID = "kydrive" // the client the app names; the helpers above know only "client"
+	m.srv = api.NewServer(m.cfg, m.st)
+	return s, must(json.Marshal(map[string]any{"witness_key": b64(key), "seen_witness_key": b64(seenKey), "deployment": "e2e", "notice_keys": []string{b64(notices)}}))
+}
+
+// share makes a folder of the friend's and lets the person into it.
+func (s *phoneServer) share() {
+	s.t.Helper()
+	const friend = "usr_friend"
+	s.sql(`INSERT INTO users(id,username,email,role,status,sso_provider,sso_subject,created_at,updated_at,org_id) VALUES(?,'friend','friend@local.test','user','active','kysignon','friend',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?)`, friend, s.org)
+	cookie := sessionCookie(ssoLogin(s.t, s.m.srv, s.f, "friend", "sid-friend"))
+	if cookie == nil {
+		s.t.Fatal("the friend got no session")
+	}
+	stepUpSession(s.t, s.m.st, cookie, "")
+	device, id := linkSigned(s.t, s.m.srv, cookie, api.DeviceOriginForTest(s.m.srv)), must(vaultclient.GenerateIdentity())
+	key, person := id.PublicKey(), s.id.PublicKey()
+	s.r.do(device, "PUT", "/api/vault-keys", key, 204)
+	b := must(vaultclient.NewSession(friend, s.org, id))
+	record, name, err := b.CreatePeopleFolder("Trip")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	var receipt vault.Receipt
+	s.r.decode(s.r.do(device, "POST", "/api/drive/people-folders", map[string]any{"record": record, "name": name}, 200), &receipt)
+	cp := must(s.r.witness.Advance(s.t.Context(), receipt.Log, []vault.Receipt{receipt}))
+	if _, err := b.OpenHistory(vaultclient.HistoryInput{Kind: vault.People, FirstOpen: true, Invite: vaultclient.Invitation{Vault: record.Vault, Owner: pin(friend, key)},
+		Records: []vault.Record{record}, Keys: map[string]vaultclient.MemberKey{friend: key}, Checkpoint: cp, WitnessKey: s.r.wkey}); err != nil {
+		s.t.Fatal(err)
+	}
+	add := must(b.ChangeMembership(vaultclient.MembershipChange{Action: "add", Target: pin(s.user, person), Key: person, Role: vault.Editor, Clicked: person.Fingerprint()}))
+	s.r.do(device, "POST", "/api/vaults/"+record.Vault+"/records", add, 200)
+	if list := s.r.do(s.mgr, "GET", "/api/drive/people-folders", nil, 200).Body.String(); !strings.Contains(list, record.Vault) {
+		s.t.Fatal("the person is not in the shared folder: " + list)
+	}
+}
+
+// longFile is a file of several pieces: byte n is n*31+n/251, cut to eight bits.
+func longFile() []byte {
+	b := make([]byte, 3<<20+17)
+	for n := range b {
+		b[n] = byte(n*31 + n/251)
+	}
+	return b
+}
+
+func (s *phoneServer) sql(q string, args ...any) {
+	s.t.Helper()
+	if _, err := s.m.db.Exec(q, args...); err != nil {
+		s.t.Fatal(q, err)
+	}
+}
+
+// envelope is the recovery key as the web app stores it, locked with KyDrive's key in the person's keyring.
+func (s *phoneServer) envelope(secret string) []byte {
+	info := strings.Join([]string{"kydrive/keyring-wrap/v1", s.org, "phone", "recovery", "1"}, "\x00")
+	gcm := must(cipher.NewGCM(must(aes.NewCipher(must(hkdf.Key(sha256.New, s.subkey, make([]byte, 32), info, 32))))))
+	nonce := make([]byte, 12)
+	_, _ = rand.Read(nonce)
+	return gcm.Seal(append(binary.BigEndian.AppendUint32([]byte{1}, 1), nonce...), nonce, []byte(secret), []byte(info))
+}
+
+// session is the browser after it opened the workspace anew.
+func (s *phoneServer) session() (*vaultclient.Session, *vaultclient.Tree) {
+	s.t.Helper()
+	b, tree := must(vaultclient.NewSession(s.user, s.org, s.id)), vaultclient.NewTree(s.vault)
+	key := s.id.PublicKey()
+	if err := s.r.open(b, s.mgr, s.vault, pin(s.user, key), map[string]vaultclient.MemberKey{s.user: key}, nil); err != nil {
+		s.t.Fatal(err)
+	}
+	var feed struct{ Entries []vault.FeedEntry }
+	s.r.decode(s.r.do(s.mgr, "GET", "/api/vaults/"+s.vault+"/feed", nil, 200), &feed)
+	if err := b.VerifyFeed(tree, feed.Entries); err != nil {
+		s.t.Fatal(err)
+	}
+	return b, tree
+}
+
+func (s *phoneServer) create(kind, name, parent string) string {
+	s.t.Helper()
+	b, tree := s.session()
+	id := uuid.NewString()
+	op := must(b.SignTreeChange(tree, vaultclient.TreeChange{Action: vaultclient.Create, Kind: kind, Item: id, Name: name, Parent: parent}))
+	s.r.do(s.mgr, "POST", "/api/vaults/"+s.vault+"/items/"+id, map[string]any{"op": op, "checkpoint": s.r.cp}, 204)
+	return id
+}
+
+// save stores body as file's next version.
+func (s *phoneServer) save(file string, body []byte) {
+	s.t.Helper()
+	b, tree := s.session()
+	n := s.files[file] + 1
+	sealed := must(b.SealRevision(vaultclient.RevisionInput{File: file, Number: n, Body: body}))
+	header := func(v any) string { return base64.RawURLEncoding.EncodeToString(must(json.Marshal(v))) }
+	r := s.mgr.request("PUT", fmt.Sprintf("/api/vaults/%s/files/%s/versions/%d", s.vault, file, n), sealed.Body,
+		"KyDrive-Vault-Revision", header(must(b.SignRevision(tree, sealed.Manifest))), "KyDrive-Vault-Checkpoint", header(s.r.cp))
+	if out := serve(s.r.srv, r); out.Code != 204 {
+		s.t.Fatalf("version: %d %s", out.Code, out.Body)
+	}
+	s.files[file] = n
+}
+
+// ServeHTTP is KyDrive, but for what mode says, and the test's own switches below /e2e/.
+func (s *phoneServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	mode, old := s.mode, s.oldLog
+	s.mu.Unlock()
+	path := r.URL.Path
+	switch {
+	case strings.HasPrefix(path, "/e2e/"):
+		s.control(w, r, strings.TrimPrefix(path, "/e2e/"))
+		return
+	case mode == "down":
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	case mode == "old-log" && path == "/api/vaults/"+s.vault+"/feed":
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(old)
+		return
+	case mode == "old-version" && path == "/api/vaults/"+s.vault+"/files/"+s.plan+"/versions/2":
+		// The answer to a request for version 1, which this signature isn't for: the browser asks instead.
+		out := serve(s.r.srv, s.mgr.request("GET", strings.TrimSuffix(path, "2")+"1", nil))
+		for k, v := range out.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(out.Code)
+		_, _ = w.Write(out.Body.Bytes())
+		return
+	case mode == "stalled" && strings.Contains(path, "/versions/"):
+		w = &stalling{ResponseWriter: w, r: r}
+	}
+	answer := &recording{ResponseWriter: w, status: http.StatusOK}
+	s.m.srv.ServeHTTP(answer, r)
+	if answer.status >= 300 {
+		fmt.Printf("%s %s: %d %s\n", r.Method, path, answer.status, answer.start)
+	}
+}
+
+// recording keeps what the log says about a refused request.
+type recording struct {
+	http.ResponseWriter
+	status int
+	start  []byte
+}
+
+func (w *recording) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *recording) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *recording) Write(b []byte) (int, error) {
+	if w.status >= 300 && len(w.start) == 0 {
+		w.start = append(w.start, b[:min(len(b), 200)]...)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// stalling sends the first piece of an answer and then nothing until the phone hangs up.
+type stalling struct {
+	http.ResponseWriter
+	r    *http.Request
+	sent int
+}
+
+func (w *stalling) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	if w.sent += n; err == nil && w.sent > 1<<20 {
+		_ = http.NewResponseController(w.ResponseWriter).Flush()
+		<-w.r.Context().Done()
+		return n, w.r.Context().Err()
+	}
+	return n, err
+}
+
+func (s *phoneServer) control(w http.ResponseWriter, r *http.Request, what string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	body := string(must(io.ReadAll(r.Body)))
+	switch what {
+	case "browser":
+		link, err := s.browser(body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, link)
+	case "save":
+		s.save(s.plan, []byte(body))
+	case "remember":
+		s.oldLog = s.r.do(s.mgr, "GET", "/api/vaults/"+s.vault+"/feed", nil, 200).Body.Bytes()
+	case "mode":
+		s.mode = body
+	case "revoke", "revoke-and-wipe": // what the person does under Devices in the browser
+		wipe := what == "revoke-and-wipe"
+		if err := s.m.st.Drive().RevokeDevice(r.Context(), s.user, body, wipe, false); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+		}
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// browser is KyIdentity's page and the browser around it: the person signs in and unlocks their keyring, and
+// the page sends them back to the app with KyDrive's key, sealed to this sign-in.
+func (s *phoneServer) browser(page string) (string, error) {
+	u, err := url.Parse(page)
+	if err != nil || u.Scheme+"://"+u.Host != s.f.issuer {
+		return "", fmt.Errorf("not KyIdentity's page")
+	}
+	q := u.Query()
+	raw, err := base64.RawURLEncoding.DecodeString(q.Get("keyring_pk"))
+	if err != nil {
+		return "", err
+	}
+	key, err := xwing.ParsePublicKey(raw)
+	if err != nil {
+		return "", err
+	}
+	code, nonce, back := uuid.NewString(), q.Get("nonce"), q.Get("redirect_uri")
+	now := time.Now()
+	s.f.idToken = s.idToken(map[string]any{"iss": s.f.issuer, "aud": q.Get("client_id"), "sub": "phone", "preferred_username": "phone", "sid": "sid-" + code,
+		"nonce": nonce, "org_id": s.org, "iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+		"keyring_handoff": map[string]any{"org_id": s.org, "keyring_version": keyringRingUUID, "key_version": 1, "delivered": true}})
+	info, aad, err := keyringhandoff.HandoffTranscript(keyringhandoff.Binding{HandoffExpected: true, Issuer: s.f.issuer, OrgID: s.org, UserID: "phone",
+		ClientID: q.Get("client_id"), RedirectURI: back, Code: code, Nonce: nonce, KeyringPK: q.Get("keyring_pk")}, 1, keyringRingUUID)
+	if err != nil {
+		return "", err
+	}
+	packet, err := xwing.Seal(key, info, aad, s.subkey)
+	if err != nil {
+		return "", err
+	}
+	return back + "?" + url.Values{"code": {code}, "state": {q.Get("state")}}.Encode() +
+		"#kh=" + base64.RawURLEncoding.EncodeToString(packet) + "&kh_pk=xwing:1&kh_kv=1&kh_rv=" + keyringRingUUID, nil
+}
+
+func (s *phoneServer) idToken(claims map[string]any) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	input := enc([]byte(`{"alg":"RS256","kid":"k"}`)) + "." + enc(must(json.Marshal(claims)))
+	sum := sha256.Sum256([]byte(input))
+	return input + "." + enc(must(rsa.SignPKCS1v15(rand.Reader, s.f.key, stdcrypto.SHA256, sum[:])))
+}
+
+// e2eCertificate is a new certificate for this one run, and the CA the test's build of the app trusts.
+func e2eCertificate() (tls.Certificate, []byte) {
+	key := func() *ecdsa.PrivateKey { return must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader)) }
+	from, to := time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour)
+	caKey, leafKey := key(), key()
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Drive end-to-end test CA"}, NotBefore: from, NotAfter: to,
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	caDER := must(x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey))
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: e2eHost}, NotBefore: from, NotAfter: to,
+		IPAddresses: []net.IP{net.ParseIP(e2eHost), net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	leafDER := must(x509.CreateCertificate(rand.Reader, leaf, must(x509.ParseCertificate(caDER)), &leafKey.PublicKey, caKey))
+	return tls.Certificate{Certificate: [][]byte{leafDER}, PrivateKey: leafKey}, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+}

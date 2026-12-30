@@ -151,7 +151,9 @@
   option to enable either (owner, 2026-11-15). Refuse redirects.
   Explicit `-PscreenshotCa` debug builds can also trust the per-run screenshot server CA
   or the committed TLS-test CA via `debug-overrides`. The committed CA's key is public:
-  that APK is for isolated synthetic tests only, never real accounts. `src/main` and
+  that APK is for isolated synthetic tests only, never real accounts. `-Pe2eServer` puts the address
+  and the keys of the end-to-end test's server into a debug build. It takes only `10.0.2.2` and `127.0.0.1`,
+  and never reaches a release or staging build. `src/main` and
   every other build trust system CAs only.
 - Every HTTPS connection carries the certificate floor (`core/Tls.kt`, `DeviceTls.kt`): RSA
   keys of at least 2048 bits, elliptic-curve keys of at least 256, and a SHA-2 or stronger
