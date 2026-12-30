@@ -60,13 +60,15 @@ class AccessCheckJobTest {
         }
     }
 
+    /** With a link: without one, the check Android starts at once would take itself away. */
     @Test
     fun theWrongPinEraseTakesTheCheckAway() {
         try {
-            AccessCheckJob.keep(app) { true }
-            Lock.app.setPin("13572468".toCharArray(), Lock.app.entered())
-            Lock.app.wipeAfter = 1
-            assertEquals(Attempt.Wiped, Lock.app.attempt("86427531".toCharArray(), Lock.app.entered()))
+            SessionStore(app).save(link, linking = true)
+            AccessCheckJob.keep(app)
+            assertNotNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
+            tooManyWrongPins()
+            assertFalse(SessionStore(app).removable)
             assertNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
         } finally {
             SessionStore(app).wipe()
@@ -79,13 +81,11 @@ class AccessCheckJobTest {
     fun anUnfinishedEraseAsksForTheCheck() {
         val stuck = File(app.noBackupFilesDir, "stuck").apply { mkdir() }
         try {
-            SessionStore(app).save(Session("https://drive.example", "kyd_1", "u1", "ana", "Pixel", "signing-1"), linking = true)
+            SessionStore(app).save(link, linking = true)
             jobs.cancel(AccessCheckJob.JOB_ID) // so that only the erase can ask for it
             File(stuck, "left").writeText("x")
             assertTrue(stuck.setWritable(false)) // what is in it can't be deleted
-            Lock.app.setPin("13572468".toCharArray(), Lock.app.entered())
-            Lock.app.wipeAfter = 1
-            assertEquals(Attempt.Wiped, Lock.app.attempt("86427531".toCharArray(), Lock.app.entered()))
+            tooManyWrongPins()
             assertTrue(SessionStore(app).wiping)
             assertNotNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
         } finally {
@@ -94,6 +94,14 @@ class AccessCheckJobTest {
             AccessCheckJob.keep(app)
         }
         assertNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
+    }
+
+    private val link = Session("https://drive.example", "kyd_1", "u1", "ana", "Pixel", "signing-1")
+
+    private fun tooManyWrongPins() {
+        Lock.app.setPin("13572468".toCharArray(), Lock.app.entered())
+        Lock.app.wipeAfter = 1
+        assertEquals(Attempt.Wiped, Lock.app.attempt("86427531".toCharArray(), Lock.app.entered()))
     }
 
     private val updated = Intent(Intent.ACTION_MY_PACKAGE_REPLACED).setPackage(app.packageName)
