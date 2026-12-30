@@ -14,6 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.drive.lock.Attempt
 import org.kysecurity.drive.lock.Lock
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -71,6 +72,29 @@ class AccessCheckJobTest {
             SessionStore(app).wipe()
             AccessCheckJob.keep(app)
         }
+    }
+
+    /** While something is left of the link, the check stays and goes on with the erase. */
+    @Test
+    fun anUnfinishedEraseKeepsTheCheck() {
+        val stuck = File(app.noBackupFilesDir, "stuck").apply { mkdir() }
+        try {
+            SessionStore(app).save(Session("https://drive.example", "kyd_1", "u1", "ana", "Pixel", "signing-1"), linking = true)
+            AccessCheckJob.keep(app)
+            assertNotNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
+            File(stuck, "left").writeText("x")
+            assertTrue(stuck.setWritable(false)) // what is in it can't be deleted
+            Lock.app.setPin("13572468".toCharArray(), Lock.app.entered())
+            Lock.app.wipeAfter = 1
+            assertEquals(Attempt.Wiped, Lock.app.attempt("86427531".toCharArray(), Lock.app.entered()))
+            assertTrue(SessionStore(app).wiping)
+            assertNotNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
+        } finally {
+            stuck.setWritable(true)
+            assertTrue(SessionStore(app).wipe())
+            AccessCheckJob.keep(app)
+        }
+        assertNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
     }
 
     private val updated = Intent(Intent.ACTION_MY_PACKAGE_REPLACED).setPackage(app.packageName)

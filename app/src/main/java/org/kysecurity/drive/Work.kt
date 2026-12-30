@@ -116,10 +116,11 @@ fun failure(context: Context, session: Session, e: Throwable): Failure {
     val revoked = judged == Verdict.UNLINKED || judged == Verdict.WIPE
     // Trouble here must not end the job, nor be reported as done: every load goes on with it.
     val ending = if (!revoked) null else runCatching { SessionStore(context).revoke(session.token, judged == Verdict.WIPE) }.getOrDefault(Ending.UNFINISHED)
-    if (revoked) AccessCheckJob.keep(context.applicationContext)
     val unfinished = ending == Ending.UNFINISHED
     val mine = current(context, session)
     val verdict = judged.settled(ending == Ending.OTHER_LINK || replaced(context, session), unfinished)
+    // After the last look at the store: each one may finish what the revocation left.
+    if (revoked) AccessCheckJob.keep(context.applicationContext)
     // Asked before a pause ends files open in other apps.
     val plain401 = e is ApiError && e.status == 401 && !e.revoked
     val clock = outageClock(context)
