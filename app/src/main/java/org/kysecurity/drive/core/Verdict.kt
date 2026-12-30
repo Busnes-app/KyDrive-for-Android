@@ -1,5 +1,6 @@
 package org.kysecurity.drive.core
 
+import org.json.JSONException
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -11,7 +12,7 @@ enum class Verdict {
     /** About the request, not the phone: a refused folder, a conflict, a damaged transfer. */
     OTHER,
 
-    /** No usable answer: offline, a timeout, TLS trouble, a redirect, a 5xx or a rate limit. */
+    /** No usable answer: offline, a timeout, TLS trouble, a redirect, a 5xx, a rate limit or JSON of an unexpected shape. */
     OUTAGE,
 
     /** The server did not accept the phone. Access pauses and is tried again. */
@@ -43,7 +44,7 @@ enum class Verdict {
  */
 fun Api.judge(e: Throwable): Verdict = when {
     e is TransferError || e is LocalError || e is AnswerTooLarge || e is VaultError -> Verdict.OTHER
-    e !is ApiError -> if (e is IOException) Verdict.OUTAGE else Verdict.OTHER
+    e !is ApiError -> if (e is IOException || e is JSONException) Verdict.OUTAGE else Verdict.OTHER
     e.revoked -> probe(e.path).let { others ->
         when {
             null in others -> Verdict.OTHER // the server accepts the phone after all

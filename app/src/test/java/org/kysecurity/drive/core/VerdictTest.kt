@@ -277,6 +277,22 @@ class VerdictTest {
     }
 
     @Test
+    fun anAnswerOfAnUnexpectedShapeIsAnOutage() {
+        val asks = listOf<Triple<String, String, () -> Any?>>(
+            Triple(WORKSPACES, """[{"id":"w1","name":"Mine"}]""") { api.personalVault() },
+            Triple(WORKSPACES, """["w1"]""") { api.personalVault() },
+            Triple(WORKSPACES, """[{"id":"w1","kind":"personal","vault":{}}]""") { api.personalVault() },
+            Triple(WORKSPACES, """[{"id":"w1"}]""") { Drive(api).workspaces() },
+            Triple(VAULT_ACCOUNT, """{"user_id":"u","org_id":"o","identity_origin":"i","notice_keys":[{}]}""") { api.vaultAccount() },
+        )
+        for ((path, body, ask) in asks) {
+            route(path, 200, body)
+            assertEquals(body, Verdict.OUTAGE, api.judge(assertThrows(Exception::class.java) { ask() }))
+            server.removeContext(path)
+        }
+    }
+
+    @Test
     fun troubleOnThisPhoneIsNotAnOutage() {
         assertEquals(Verdict.OTHER, api.judge(LocalError(IOException("disk full"))))
         assertEquals(Verdict.OTHER, api.judge(IncompleteSave(IOException("disk full"))))
