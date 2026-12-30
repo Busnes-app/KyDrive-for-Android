@@ -6,7 +6,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.kysecurity.drive.core.VaultError
-import org.kysecurity.drive.core.VaultKind
 import java.io.IOException
 
 /** The keys of one sign-in never outlive it. */
@@ -15,7 +14,7 @@ class VaultHolderTest {
 
     private class Client : VaultClient {
         var closed = 0
-        override fun check(vault: String, kind: VaultKind, accepted: List<String>) = error("not asked here")
+        override fun checkOwn(vault: String, accepted: List<String>) = error("not asked here")
         override fun acceptKey(user: String, fingerprint: String) = Unit
         override fun confirmReduced(vault: String) = Unit
         override fun recheck() = Unit

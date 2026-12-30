@@ -36,7 +36,9 @@ checks. Older servers may require an upgrade to support phone linking and device
 | You don't have permission | Refresh; ask the owner about current access |
 | This workspace is encrypted | A phone linked with a code cannot open it. Tap **Open in the browser** |
 | This server stores only encrypted files | A phone linked with a code cannot open them. Use the server in the browser. On Krotri Drive, unlink the phone and sign in with your account. If that is no longer true of your own server, unlink the phone in Settings and link it again |
-| Nothing earlier to compare with | Normal the first time on this phone. Tap **Open the files** |
+| Are these your own files? | Normal the first time on this phone, or once after an update. Tap **Yes, open my files** if you expect your files here |
+| This isn't your own workspace | Your account didn't create what the server shows. Don't add files. Nothing was opened. Tell your administrator |
+| This phone can't confirm that this workspace is yours | If you replaced your encryption key yourself, use the browser. If not, tell your administrator |
 | These files are older than before, or this workspace can't be checked | Don't add files, also not in the browser. Nothing was deleted. Tell your administrator |
 | This isn't the encrypted folder this phone knows | The server names another folder than before. Ask your administrator before you use it |
 | No files to show yet | Open Krotri Drive in the browser once and finish its setup |

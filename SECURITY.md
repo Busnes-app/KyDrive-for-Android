@@ -38,9 +38,9 @@ unfixed. This is a maintainer attestation, not an independent full-history crede
 
 The phone trusts Android system CAs, the KyDrive server and the device's Android
 Keystore. The server can read files in workspaces that are not encrypted. Files in encrypted
-workspaces are decrypted on the phone only. When a phone first opens an encrypted workspace that the
-account has no record of, it believes the server about which workspace that is and who its members are;
-later changes are checked. The web app has the same limit.
+workspaces are decrypted on the phone only. A phone opens only the encrypted workspace that the server names
+as the account's own, and only if that account signed its first record. Which of several workspaces the
+account created it is, the phone can't tell: it asks the person the first time, and holds to the answer.
 Another app that receives file bytes can retain them. Rooted-device malware and a
 compromised server are outside the app's protection.
 

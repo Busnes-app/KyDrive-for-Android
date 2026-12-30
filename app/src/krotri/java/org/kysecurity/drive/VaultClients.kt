@@ -10,7 +10,6 @@ import org.kysecurity.drive.core.ServerTrust
 import org.kysecurity.drive.core.TransferError
 import org.kysecurity.drive.core.VaultError
 import org.kysecurity.drive.core.VaultItem
-import org.kysecurity.drive.core.VaultKind
 import org.kysecurity.drive.core.VaultOutcome
 import org.kysecurity.drive.core.VaultVersion
 import org.kysecurity.drive.core.checkFailed
@@ -43,8 +42,8 @@ internal val vaultClients: VaultClient.Kind? = object : VaultClient.Kind {
 }
 
 private class GoVaultClient(private val account: Account, private val go: Client, private val host: GoHost, private val floors: GoFloors) : VaultClient {
-    override fun check(vault: String, kind: VaultKind, accepted: List<String>): VaultClient.Checked = asking {
-        val checked = go.check(vault, kind.id, JSONArray(accepted).toString().toByteArray())
+    override fun checkOwn(vault: String, accepted: List<String>): VaultClient.Checked = asking {
+        val checked = go.checkOwn(vault, JSONArray(accepted).toString().toByteArray())
         VaultClient.Checked(VaultOutcome.parse(checked.outcome()), checked.vault()?.let { GoVault(vault, it) })
     }
 

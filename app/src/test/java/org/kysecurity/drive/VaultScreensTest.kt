@@ -43,18 +43,23 @@ class VaultScreensTest {
     fun aFirstOpenIsAskedAboutBeforeAnythingShows() {
         val ask = vaultScreen("v1", code("ok", ""","reduced":true"""), vault, "ana") as Panel
         assertEquals(Triple(Kind.ASK, Choice.OpenReduced("v1"), Choice.NotNow), Triple(ask.kind, ask.yes, ask.no))
+        assertEquals("whose files, and how new", listOf(R.string.vault_reduced_own, R.string.vault_reduced, R.string.vault_reduced_normal), ask.text.map { it.id })
     }
 
     @Test
     fun everyRefusalStaysAndOffersNoWayPast() {
         val refusals = listOf(
             "rolled_back", "forked", "cancelled_saved", "cancelled_damaged", "past_hold", "too_many_vaults", "reserve_missing", "intent_damaged", "restore_not_covered",
-            "restore_epoch_cap", "refused", "not_listed", "restore_closed", "key_lost", "founder_changed", "key_changed", "a code from later",
+            "restore_epoch_cap", "refused", "not_listed", "restore_closed", "key_lost", "founder_changed", "not_own_workspace", "key_changed", "a code from later",
         )
         for (code in refusals) {
             val p = refused(code)
             assertEquals(code, Triple(Kind.REFUSED, Choice.Retry, null), Triple(p.kind, p.yes, p.no))
         }
+        assertEquals(R.string.vault_not_own, refused("not_own_workspace").text.single().id)
+        val unproven = refused("own_key_unproven")
+        assertEquals(Triple(Kind.REFUSED, Choice.Browser, Choice.Retry), Triple(unproven.kind, unproven.yes, unproven.no))
+        assertEquals(R.string.vault_own_key, unproven.text.single().id)
         assertEquals(Kind.REFUSED to Choice.Recheck, refused("seen_refused").let { it.kind to it.yes })
         for (code in listOf("unrecorded", "behind", "seen_behind", "clock", "ack_required", "members_changed", "busy", "record_full")) {
             assertEquals(code, Kind.TROUBLE to Choice.Retry, refused(code).let { it.kind to it.yes })
@@ -111,6 +116,14 @@ class VaultScreensTest {
         assertEquals(listOf("v1"), kept)
         personal("v1", "v1")
         assertEquals(listOf("v1"), kept)
+    }
+
+    @Test
+    fun aKnownWorkspaceIsCheckedAndAskedAboutLikeANewOne() {
+        assertEquals(Kind.ASK, (personal("v1", "v1", more = ""","reduced":true""") as Panel).kind)
+        for (code in listOf("not_own_workspace", "own_key_unproven")) for (known in listOf(null, "v1")) assertEquals(Kind.REFUSED, (personal("v1", known, code = code) as Panel).kind)
+        assertEquals("checked every time", 5, asked.size)
+        assertEquals(emptyList<String>(), kept)
     }
 
     @Test

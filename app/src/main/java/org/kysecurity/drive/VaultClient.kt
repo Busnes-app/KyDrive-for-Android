@@ -5,7 +5,6 @@ import org.kysecurity.drive.core.DeviceKey
 import org.kysecurity.drive.core.PlainFile
 import org.kysecurity.drive.core.ServerTrust
 import org.kysecurity.drive.core.VaultItem
-import org.kysecurity.drive.core.VaultKind
 import org.kysecurity.drive.core.VaultOutcome
 import org.kysecurity.drive.core.VaultVersion
 
@@ -17,13 +16,17 @@ import org.kysecurity.drive.core.VaultVersion
  * workspace, and no outcome deletes anything by itself.
  */
 internal interface VaultClient {
-    /** [accepted]: the restarts ([org.kysecurity.drive.core.Restart.id]) the person agreed to open past. */
-    fun check(vault: String, kind: VaultKind, accepted: List<String>): Checked
+    /**
+     * Checks [vault], which the server calls the account's own. Refused unless this account made it. A question
+     * until [confirmReduced], also when this phone or the account's record knows it already.
+     * [accepted]: the restarts ([org.kysecurity.drive.core.Restart.id]) the person agreed to open past.
+     */
+    fun checkOwn(vault: String, accepted: List<String>): Checked
 
     /** The person's word that a member's new key is theirs. */
     fun acceptKey(user: String, fingerprint: String)
 
-    /** The person's word that a workspace opened with less to compare shows what they expect. */
+    /** The person's word that [vault] is their own workspace. Only this stores who made it and whose keys it has. */
     fun confirmReduced(vault: String)
 
     /** Forgets this phone's place in the account's record, and nothing a workspace may not fall below. */

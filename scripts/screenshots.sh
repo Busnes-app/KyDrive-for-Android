@@ -184,7 +184,9 @@ for form in phone tablet; do
       tap Travel
       shot vault-folder "Tickets.pdf"
       vault first
-      shot vault-first "Nothing earlier to compare with"
+      shot vault-first "Are these your own files?"
+      vault not_own_workspace
+      shot vault-not-own "This isn"
       vault ack_required
       shot vault-restored "This workspace was restored"
       vault rolled_back

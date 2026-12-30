@@ -40,10 +40,10 @@ Before it shows files, the app checks the signed history of your workspace, comp
 your other devices saw before, and asks an independent witness for the newest state. Older or changed files are refused.
 
 **The first time has a limit.** When this phone opens a workspace for the first time and your account has no earlier
-record of it, the app believes the server about which workspace is yours and who its members are. It checks
-all later changes against that. A server that lies at exactly that moment could show you a false workspace. The
-false one would also enter your account's record, and your other devices could then refuse the real one until the
-record is reset. The web app has the same limit.
+record of it, the app has nothing to compare its newest state with but the witness. It opens only a workspace that
+your account created: its first record must carry the signature of your key, or of an earlier key of yours that
+your present one provably replaced. It can't tell which of several workspaces your account created is **My files**,
+so it asks you before it shows anything. It keeps your answer and checks all later changes against it.
 
 After your access is withdrawn, a file that is open or being saved can stay readable for up to 10 minutes. The
 app's own lock closes open files, but a save you started goes on.

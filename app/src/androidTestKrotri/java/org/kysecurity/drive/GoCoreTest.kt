@@ -21,7 +21,6 @@ import org.kysecurity.drive.core.Api
 import org.kysecurity.drive.core.LocalError
 import org.kysecurity.drive.core.ServerTrust
 import org.kysecurity.drive.core.VaultError
-import org.kysecurity.drive.core.VaultKind
 import org.kysecurity.drive.gocore.vaultmobile.Floors
 import org.kysecurity.drive.gocore.vaultmobile.Vaultmobile
 import java.io.File
@@ -125,10 +124,10 @@ class GoCoreTest {
                 verify(key.signDigest(digest))
             })
             val client = checkNotNull(vaultClients).open(identity, floors, driveApi("https://127.0.0.1:1", "kyd_ro.t", key), key, trust)
-            val e = assertThrows(IOException::class.java) { client.check("00000000-0000-4000-8000-000000000001", VaultKind.WORKSPACE, emptyList()) }
+            val e = assertThrows(IOException::class.java) { client.checkOwn("00000000-0000-4000-8000-000000000001", emptyList()) }
             assertFalse("no answer must stay no answer: $e", e is VaultError || e is LocalError)
             client.close()
-            val closed = assertThrows(IOException::class.java) { client.check("00000000-0000-4000-8000-000000000001", VaultKind.WORKSPACE, emptyList()) }
+            val closed = assertThrows(IOException::class.java) { client.checkOwn("00000000-0000-4000-8000-000000000001", emptyList()) }
             assertTrue("$closed", closed is VaultError)
         } finally {
             AndroidKeys.delete(key.alias)

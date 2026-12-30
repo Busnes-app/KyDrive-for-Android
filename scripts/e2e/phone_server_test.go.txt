@@ -37,6 +37,7 @@ import (
 	"github.com/Busnes-app/ky-primitives/xwing"
 	"github.com/Busnes-app/kydrive-server/internal/api"
 	"github.com/Busnes-app/kydrive-server/internal/config"
+	"github.com/Busnes-app/kydrive-server/internal/drive"
 	"github.com/Busnes-app/kydrive-server/internal/store"
 	"github.com/Busnes-app/kydrive-server/internal/vault"
 	"github.com/Busnes-app/kydrive-server/pkg/vaultclient"
@@ -47,7 +48,8 @@ import (
 const e2eHost = "10.0.2.2"
 
 // phoneServer is a hosted KyDrive for EndToEndTest of the Android app: one organisation with one person,
-// whose own encrypted workspace has a folder and files, and a friend, who shares a folder with them. KyDrive, both witnesses and the cryptography are
+// whose own encrypted workspace has a folder and files, and a friend, who shares a folder with them. The person
+// replaced their key once, and there are more workspaces, which the server names as their own when told to. KyDrive, both witnesses and the cryptography are
 // the real ones. KyIdentity is this package's stand-in, and the browser is browser below.
 type phoneServer struct {
 	t      *testing.T
@@ -63,10 +65,14 @@ type phoneServer struct {
 	vault  string
 	files  map[string]int64 // versions by file ID
 	plan   string
+	served map[string]string // modes that name another workspace as the person's own, and which
+	forger *hybridsig.PrivateKey
 
-	mu     sync.Mutex
-	mode   string // what the server does wrong now, "" for nothing
-	oldLog []byte // the change log as it was at the last /e2e/remember
+	mu            sync.Mutex
+	mode          string // what the server does wrong now, "" for nothing
+	oldLog        []byte // the change log as it was at the last /e2e/remember
+	madeUp        any    // the records in the mode made-up, with their one receipt
+	madeUpReceipt vault.Receipt
 }
 
 // TestPhoneServer serves until its time is over. It writes what the app has to be built with into
@@ -104,9 +110,10 @@ func newPhoneServer(t *testing.T, origin string) (*phoneServer, []byte) {
 	m := setupMultiServer(t)
 	m.cfg.Database.PeopleFolders = true // read when the store opens, so it is opened once more
 	m.st = must(store.Open(t.Context(), m.cfg.Database, m.cfg.Security.EncryptionKey))
-	t.Cleanup(func() { _ = m.st.Close() })
+	t.Cleanup(closing(m.st))
+	drive.AdmitOlderProgramsForTest(m.st.Drive(), true) // the browsers of the setup are linked programs that write
 	m, f := multiSSOWith(t, m)
-	s := &phoneServer{t: t, f: f, m: m, origin: origin, org: uuid.NewString(), user: "usr_phone", id: must(vaultclient.GenerateIdentity()),
+	s := &phoneServer{t: t, f: f, m: m, origin: origin, org: uuid.NewString(), user: "usr_phone", id: must(vaultclient.GenerateIdentity()), served: map[string]string{},
 		subkey: make([]byte, 32), files: map[string]int64{}}
 	_, _ = rand.Read(s.subkey)
 	recordOrgs(t, m.st.Drive(), m.db, s.org)
@@ -149,9 +156,16 @@ func newPhoneServer(t *testing.T, origin string) (*phoneServer, []byte) {
 	b64 := func(k *hybridsig.PrivateKey) string { return base64.StdEncoding.EncodeToString(k.Public().Bytes()) }
 	s.r = recoveryFixture{t: t, srv: m.srv, witness: w, wkey: b64(key)}
 	recovery := must(vaultclient.GenerateRecoveryKey())
-	upload := must(vaultclient.RegisterRecovery(s.org, s.user, s.id, recovery))
+	keep := func(upload vaultclient.RecoveryUpload) {
+		t.Helper()
+		s.r.do(s.mgr, "POST", "/api/vault-recovery", map[string]any{"record": upload.Record, "copy": upload.Copy, "keyring_envelope": s.envelope(recovery.String())}, 204)
+	}
 	s.r.do(s.mgr, "PUT", "/api/vault-keys", s.id.PublicKey(), 204)
-	s.r.do(s.mgr, "POST", "/api/vault-recovery", map[string]any{"record": upload.Record, "copy": upload.Copy, "keyring_envelope": s.envelope(recovery.String())}, 204)
+	keep(must(vaultclient.RegisterRecovery(s.org, s.user, s.id, recovery)))
+	friend, friendID := s.friend()
+	s.others(friend, friendID, func(next *vaultclient.Identity) {
+		keep(must(vaultclient.ReplaceIdentity(s.r.head(s.mgr, s.user), recovery, next)))
+	})
 	workspace := must(m.st.Drive().EnsurePersonalWorkspace(t.Context(), s.user))
 	create := must(must(vaultclient.NewSession(s.user, s.org, s.id)).CreateVault(vault.Workspace))
 	s.vault = create.Vault
@@ -161,17 +175,23 @@ func newPhoneServer(t *testing.T, origin string) (*phoneServer, []byte) {
 	s.plan = s.create(vault.FileItem, "Plan.txt", "")
 	s.save(s.plan, []byte("the first plan"))
 	s.save(s.create(vault.FileItem, "Long.bin", folder), longFile())
-	s.share()
+	s.share(friend, friendID)
 
+	// The app gets a store of its own, where a hosted server's rule for programs holds.
+	m.st = must(store.Open(t.Context(), m.cfg.Database, m.cfg.Security.EncryptionKey))
+	t.Cleanup(closing(m.st))
 	m.cfg.SSO.KySignOnClientID = "kydrive" // the client the app names; the helpers above know only "client"
 	m.srv = api.NewServer(m.cfg, m.st)
 	return s, must(json.Marshal(map[string]any{"witness_key": b64(key), "seen_witness_key": b64(seenKey), "deployment": "e2e", "notice_keys": []string{b64(notices)}}))
 }
 
-// share makes a folder of the friend's and lets the person into it.
-func (s *phoneServer) share() {
+func closing(st store.Store) func() { return func() { _ = st.Close() } }
+
+const friend = "usr_friend"
+
+// friend is another person of the organisation, with their browser and key.
+func (s *phoneServer) friend() (*signer, *vaultclient.Identity) {
 	s.t.Helper()
-	const friend = "usr_friend"
 	s.sql(`INSERT INTO users(id,username,email,role,status,sso_provider,sso_subject,created_at,updated_at,org_id) VALUES(?,'friend','friend@local.test','user','active','kysignon','friend',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?)`, friend, s.org)
 	cookie := sessionCookie(ssoLogin(s.t, s.m.srv, s.f, "friend", "sid-friend"))
 	if cookie == nil {
@@ -179,8 +199,52 @@ func (s *phoneServer) share() {
 	}
 	stepUpSession(s.t, s.m.st, cookie, "")
 	device, id := linkSigned(s.t, s.m.srv, cookie, api.DeviceOriginForTest(s.m.srv)), must(vaultclient.GenerateIdentity())
+	s.r.do(device, "PUT", "/api/vault-keys", id.PublicKey(), 204)
+	return device, id
+}
+
+// others makes the workspaces that aren't the person's My files: one of the friend's with the person in it, one the
+// person made before they replaced their key, which replace does, and one they made after that.
+func (s *phoneServer) others(device *signer, id *vaultclient.Identity, replace func(*vaultclient.Identity)) {
+	s.t.Helper()
+	old, next := s.id, must(vaultclient.GenerateIdentity())
+	s.forger = signingKey(s.t, id)
+	create := func(d *signer, user string, id *vaultclient.Identity) string {
+		record := must(must(vaultclient.NewSession(user, s.org, id)).CreateVault(vault.Workspace))
+		s.r.do(d, "POST", "/api/vaults/"+record.Vault+"/records", record, 200)
+		return record.Vault
+	}
+	keys, chains := map[string]vaultclient.MemberKey{s.user: old.PublicKey(), friend: id.PublicKey()}, map[string][]vaultclient.RecoveryRecord{}
+	change := func(d *signer, user string, id *vaultclient.Identity, at string, owner vaultclient.MemberPin, in vaultclient.MembershipChange) {
+		s.t.Helper()
+		b := must(vaultclient.NewSession(user, s.org, id))
+		if err := s.r.open(b, d, at, owner, keys, chains); err != nil {
+			s.t.Fatal(err)
+		}
+		s.r.do(d, "POST", "/api/vaults/"+at+"/records", must(b.ChangeMembership(in)), 200)
+	}
+	before, after, friends := pin(s.user, old.PublicKey()), pin(s.user, next.PublicKey()), pin(friend, id.PublicKey())
+
+	early := create(s.mgr, s.user, old)
+	change(s.mgr, s.user, old, early, before, vaultclient.MembershipChange{Action: "add", Target: friends, Key: id.PublicKey(), Role: vault.Manager})
+	replace(next)
+	var chain struct{ Records []vaultclient.RecoveryRecord }
+	s.r.decode(s.r.do(s.mgr, "GET", "/api/vault-recovery/"+s.user+"/records", nil, 200), &chain)
+	s.id, keys[s.user], chains[s.user] = next, next.PublicKey(), chain.Records
+	// The friend puts the new key in, so that only the question who made it needs the chain.
+	change(device, friend, id, early, before, vaultclient.MembershipChange{Action: "remove", Target: before})
+	change(device, friend, id, early, before, vaultclient.MembershipChange{Action: "add", Target: after, Key: next.PublicKey()})
+
+	theirs := create(device, friend, id)
+	change(device, friend, id, theirs, friends, vaultclient.MembershipChange{Action: "add", Target: after, Key: next.PublicKey()})
+	another := create(s.mgr, s.user, next)
+	s.served = map[string]string{"somebody-elses": theirs, "earlier-key": early, "earlier-key-unproven": early, "another": another, "made-up": another}
+}
+
+// share makes a folder of the friend's and lets the person into it.
+func (s *phoneServer) share(device *signer, id *vaultclient.Identity) {
+	s.t.Helper()
 	key, person := id.PublicKey(), s.id.PublicKey()
-	s.r.do(device, "PUT", "/api/vault-keys", key, 204)
 	b := must(vaultclient.NewSession(friend, s.org, id))
 	record, name, err := b.CreatePeopleFolder("Trip")
 	if err != nil {
@@ -291,6 +355,8 @@ func (s *phoneServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(out.Code)
 		_, _ = w.Write(out.Body.Bytes())
 		return
+	case s.served[mode] != "" && s.instead(w, r, mode):
+		return
 	case mode == "stalled" && strings.Contains(path, "/versions/"):
 		w = &stalling{ResponseWriter: w, r: r}
 	}
@@ -299,6 +365,56 @@ func (s *phoneServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if answer.status >= 300 {
 		fmt.Printf("%s %s: %d %s\n", r.Method, path, answer.status, answer.start)
 	}
+}
+
+// instead answers r where the server names another workspace as the person's own; false where it is the real one.
+func (s *phoneServer) instead(w http.ResponseWriter, r *http.Request, mode string) bool {
+	id, path := s.served[mode], r.URL.Path
+	answer := func(v any) bool {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(must(json.Marshal(v)))
+		return true
+	}
+	switch {
+	case r.Method == "GET" && path == "/api/drive/workspaces":
+		out := serve(s.m.srv, r)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(out.Code)
+		_, _ = io.WriteString(w, strings.ReplaceAll(out.Body.String(), s.vault, id))
+		return true
+	case mode == "earlier-key-unproven" && path == "/api/vault-recovery/"+s.user+"/records":
+		var chain struct {
+			Records []vaultclient.RecoveryRecord `json:"records"`
+		}
+		s.r.decode(s.r.do(s.mgr, "GET", path, nil, 200), &chain)
+		chain.Records = chain.Records[:1]
+		return answer(chain)
+	case mode != "made-up":
+		return false
+	}
+	// The person's name on it, and the friend's signature. The server and its witness vouch for it all the same.
+	var page struct {
+		Records  []vault.Record  `json:"records"`
+		Receipts []vault.Receipt `json:"receipts"`
+		Head     vault.Head      `json:"head"`
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.madeUp == nil {
+		s.r.decode(s.r.do(s.mgr, "GET", "/api/vaults/"+id+"/records", nil, 200), &page)
+		page.Records[0] = must(vault.Workspace.Sign(page.Records[0], s.forger))
+		link := page.Records[0].Link()
+		page.Receipts[0] = must(vault.SignReceipt(s.m.cfg.Vault.Publisher, link.Hash(), link))
+		page.Head = vault.Head{Log: link.Hash(), Sequence: 1, Hash: link.Hash()}
+		s.madeUp, s.madeUpReceipt = page, page.Receipts[0]
+	}
+	switch path {
+	case "/api/vaults/" + id + "/records":
+		return answer(s.madeUp)
+	case "/api/vault-witness/" + s.madeUpReceipt.Log:
+		return answer(must(s.r.witness.Advance(r.Context(), s.madeUpReceipt.Log, []vault.Receipt{s.madeUpReceipt})))
+	}
+	return false
 }
 
 // recording keeps what the log says about a refused request.

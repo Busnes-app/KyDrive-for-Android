@@ -2,6 +2,8 @@
 
 ## 0.1.3 — pending
 
+- Krotri Drive opens your encrypted files only if your own account created their workspace. The first time on a
+  phone, also after this update, it asks whether these are your own files before it shows any name.
 - PIN fields show dots instead of the digits.
 - Saving a file a second time keeps its ending: "Plan (1).txt", not "Plan.txt (1)".
 - The hourly check whether this phone is still linked ends together with the link, not up to an hour later.
