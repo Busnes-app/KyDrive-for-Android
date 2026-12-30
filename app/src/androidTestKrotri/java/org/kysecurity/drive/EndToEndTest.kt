@@ -1,5 +1,6 @@
 package org.kysecurity.drive
 
+import android.app.job.JobScheduler
 import android.content.Context
 import android.os.Bundle
 import android.os.Process
@@ -167,9 +168,12 @@ class EndToEndTest {
         val vault = files() // the record stayed, so there is nothing to ask
         Vaults.open(app, s, vault, vault.plan()).use { assertEquals("the second plan", it.text()) }
 
+        val jobs = app.getSystemService(JobScheduler::class.java)
+        assertNotNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
         e2e("revoke", s.deviceId)
         val ended = failure(app, s, assertThrows(Exception::class.java) { screen() })
         assertEquals(Verdict.UNLINKED, ended.verdict)
+        assertNull("nothing is left to ask about", jobs.getPendingJob(AccessCheckJob.JOB_ID))
         assertNull(SessionStore(app).load())
         assertFalse(s.keyAlias in AndroidKeys.aliases())
         assertFalse(File(app.noBackupFilesDir, "identity").exists())

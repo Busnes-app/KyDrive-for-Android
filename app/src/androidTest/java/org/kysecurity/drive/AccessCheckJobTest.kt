@@ -12,6 +12,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.drive.lock.Attempt
+import org.kysecurity.drive.lock.Lock
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -54,6 +56,20 @@ class AccessCheckJobTest {
             assertTrue("the older answer is carried out before the newer one is asked", olderIsDone)
         } finally {
             AccessCheckJob.keep(app) // this phone has no link
+        }
+    }
+
+    @Test
+    fun theWrongPinEraseTakesTheCheckAway() {
+        try {
+            AccessCheckJob.keep(app) { true }
+            Lock.app.setPin("13572468".toCharArray(), Lock.app.entered())
+            Lock.app.wipeAfter = 1
+            assertEquals(Attempt.Wiped, Lock.app.attempt("86427531".toCharArray(), Lock.app.entered()))
+            assertNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
+        } finally {
+            SessionStore(app).wipe()
+            AccessCheckJob.keep(app)
         }
     }
 
