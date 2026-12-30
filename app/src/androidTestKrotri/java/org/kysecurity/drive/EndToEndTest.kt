@@ -18,8 +18,8 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.drive.core.TransferError
 import org.kysecurity.drive.core.Verdict
-import org.kysecurity.drive.core.VaultError
 import org.kysecurity.drive.core.VaultItem
 import org.kysecurity.drive.core.judge
 import org.kysecurity.drive.core.saveVaultFile
@@ -111,7 +111,8 @@ class EndToEndTest {
         assertEquals("the second plan", opened.text())
 
         e2e("mode", "old-version")
-        val old = assertThrows(VaultError::class.java) { Vaults.open(app, s, vault, vault.plan()) }
+        val old = assertThrows(TransferError::class.java) { Vaults.open(app, s, vault, vault.plan()) }
+        assertEquals("the library refused it, not the download", "the file isn't the one the workspace names", old.message)
         assertEquals(Verdict.OTHER, failure(app, s, old).verdict)
 
         // No answer proves nothing: what is open goes on, and nothing is deleted.
