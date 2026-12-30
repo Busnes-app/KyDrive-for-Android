@@ -69,10 +69,11 @@ class EndToEndTest {
         val s = session
         assertTrue(s.token.startsWith("kyd_ro."))
         val known = { FloorsStore(app, s.org, s.userId).knownVault() }
-        fun refused(mode: String, title: Int?) {
+        fun refused(mode: String, title: Int?, text: Int) {
             e2e("mode", mode)
             val p = screen() as VaultScreen.Panel
-            assertEquals(mode, VaultScreen.Kind.REFUSED to title, p.kind to p.title)
+            // The text too: with a refusal for another reason, or an answer that can't be read, this proves nothing.
+            assertEquals(mode, Triple(VaultScreen.Kind.REFUSED, title, listOf(text)), Triple(p.kind, p.title, p.text.map { it.id }))
             assertFalse(mode, p.yes is Choice.OpenReduced || p.no is Choice.OpenReduced)
         }
         fun asked(mode: String, instead: String? = null): String {
@@ -81,9 +82,9 @@ class EndToEndTest {
             assertEquals(mode, VaultScreen.Kind.ASK to R.string.vault_reduced_title, p.kind to p.title)
             return (p.yes as Choice.OpenReduced).vault
         }
-        refused("somebody-elses", R.string.vault_not_own_title)
-        refused("made-up", null)
-        refused("earlier-key-unproven", R.string.vault_own_key_title)
+        refused("somebody-elses", R.string.vault_not_own_title, R.string.vault_not_own)
+        refused("made-up", null, R.string.vault_refused)
+        refused("earlier-key-unproven", R.string.vault_own_key_title, R.string.vault_own_key)
         val early = asked("earlier-key")
         val another = asked("another")
         val own = asked("")

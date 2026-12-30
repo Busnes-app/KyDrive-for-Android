@@ -215,7 +215,7 @@
     <string name="vault_reduced_title">Are these your own files?</string>
     <string name="vault_reduced_own">The server says that this is your My files. Your account created this workspace, but the app can\'t tell it from another one your account created. Continue only if you expect your own files here.</string>
     <string name="vault_reduced">This phone may have nothing earlier to compare with yet, so the app can\'t be sure that these are the newest files. After you continue, it will notice if older ones are shown.</string>
-    <string name="vault_reduced_normal">This is normal the first time you open a workspace on this phone, or after its data was cleared.</string>
+    <string name="vault_reduced_normal">This is normal the first time you open a workspace on this phone, after its data was cleared, or once after an update of this app.</string>
     <string name="vault_reduced_open">Yes, open my files</string>
     <string name="vault_not_opened_title">Not opened</string>
     <string name="vault_not_opened">Your files were not opened on this phone. Try again when you are ready.</string>

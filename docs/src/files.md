@@ -25,7 +25,8 @@ in the browser once: that sets up your encrypted files.
 Each time, the app first checks that your account created the workspace, and that the server shows the real and
 newest state of your files.
 
-- **Are these your own files?** is normal the first time you open your files on a phone. The app can't tell which of
+- **Are these your own files?** is normal the first time you open your files on a phone, and once after the
+  update that added this question. The app can't tell which of
   several workspaces your account created is **My files**, so it asks before it shows any name. Tap **Yes, open my
   files** if you expect your files here. From then on, this phone notices older or changed files, and another
   workspace in their place. If you then see other files than in the browser, tell your administrator.
