@@ -74,14 +74,13 @@ class AccessCheckJobTest {
         }
     }
 
-    /** While something is left of the link, the check stays and goes on with the erase. */
+    /** While something is left of the link, the check goes on with the erase. */
     @Test
-    fun anUnfinishedEraseKeepsTheCheck() {
+    fun anUnfinishedEraseAsksForTheCheck() {
         val stuck = File(app.noBackupFilesDir, "stuck").apply { mkdir() }
         try {
             SessionStore(app).save(Session("https://drive.example", "kyd_1", "u1", "ana", "Pixel", "signing-1"), linking = true)
-            AccessCheckJob.keep(app)
-            assertNotNull(jobs.getPendingJob(AccessCheckJob.JOB_ID))
+            jobs.cancel(AccessCheckJob.JOB_ID) // so that only the erase can ask for it
             File(stuck, "left").writeText("x")
             assertTrue(stuck.setWritable(false)) // what is in it can't be deleted
             Lock.app.setPin("13572468".toCharArray(), Lock.app.entered())

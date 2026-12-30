@@ -151,8 +151,10 @@ class SettingsActivity : SecureActivity() {
     private fun unlink(store: SessionStore, s: Session) {
         findViewById<View>(R.id.unlink).isEnabled = false
         lifecycleScope.launch {
-            val (reached, erased) = withContext(Dispatchers.IO) { runCatching { s.api(this@SettingsActivity).unlink() }.isSuccess to store.wipe() }
-            AccessCheckJob.keep(applicationContext)
+            val (reached, erased) = withContext(Dispatchers.IO) {
+                // In here, so that it also happens when this screen is closed meanwhile.
+                (runCatching { s.api(this@SettingsActivity).unlink() }.isSuccess to store.wipe()).also { AccessCheckJob.keep(applicationContext) }
+            }
             val text = when {
                 !erased -> branded(R.string.unlink_unfinished)
                 reached -> getString(if (s.signedIn) R.string.sign_out_done else R.string.unlink_done)
