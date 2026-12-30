@@ -22,10 +22,17 @@ encrypted files. You can open them and save a copy. Adding, renaming, moving and
 browser, and so do files others share with you and files without a connection. If you never used Krotri Drive before, open it
 in the browser once: that sets up your encrypted files.
 
-Each time, the app first checks that the server shows the real and newest state of your files.
+Each time, the app first checks that your account created the workspace, and that the server shows the real and
+newest state of your files.
 
-- **Nothing earlier to compare with** is normal the first time you open your files on a phone. Tap **Open the
-  files** to go on. From then on, this phone notices older or changed files.
+- **Are these your own files?** is normal the first time you open your files on a phone. The app can't tell which of
+  several workspaces your account created is **My files**, so it asks before it shows any name. Tap **Yes, open my
+  files** if you expect your files here. From then on, this phone notices older or changed files, and another
+  workspace in their place. If you then see other files than in the browser, tell your administrator.
+- **This isn't your own workspace** means that your account didn't create what the server shows. Nothing opens. Tell
+  your administrator.
+- **This phone can't confirm that this workspace is yours** can follow after you replaced your encryption key. If
+  you did that yourself, open your files in the browser. If not, tell your administrator.
 - **This workspace was restored** means that the server went back to a backup and somebody accepted that newer
   changes are lost. The app says who. Your choice counts on this phone only.
 - If the files are older than before, or differ from what your devices saw, the app shows none of them and says

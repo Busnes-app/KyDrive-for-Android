@@ -9,7 +9,6 @@ import org.kysecurity.drive.core.ServerTrust
 import org.kysecurity.drive.core.VaultAccess
 import org.kysecurity.drive.core.VaultError
 import org.kysecurity.drive.core.VaultItem
-import org.kysecurity.drive.core.VaultKind
 import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.core.personalVault
 import org.kysecurity.drive.core.sealedSize
@@ -92,13 +91,14 @@ internal object Vaults {
     }
 
     /**
-     * Checks [vault] against everything this phone and the account know of it. Throws for what [failure]
-     * handles; what the check found about the workspace itself is in the outcome.
+     * Checks [vault], as the account's own workspace, against everything this phone and the account know of it.
+     * Throws for what [failure] handles; what the check found about the workspace itself is in the outcome.
+     * There is no check for a workspace of somebody else: those stay in the browser.
      */
-    fun check(context: Context, session: Session, vault: String, kind: VaultKind, accepted: List<String> = emptyList()): VaultClient.Checked {
+    private fun checkOwn(context: Context, session: Session, vault: String, accepted: List<String>): VaultClient.Checked {
         val app = context.applicationContext
         val client = client(app, session)
-        val checked = client.check(vault, kind, accepted)
+        val checked = client.checkOwn(vault, accepted)
         checked.outcome.requireLink(session.api(app))
         answered(app, session)
         if (checked.vault != null) Work.launch { runCatching(client::report) }
@@ -115,7 +115,7 @@ internal object Vaults {
             val vault = session.api(app).personalVault()
             val floors = FloorsStore(app, session.org, session.userId)
             personalScreen(vault, onThisPhone(floors::knownVault), instead, session.userId, { onThisPhone { floors.keepVault(it) } }) {
-                check(app, session, it, VaultKind.WORKSPACE, accepted)
+                checkOwn(app, session, it, accepted)
             }
         }
     }

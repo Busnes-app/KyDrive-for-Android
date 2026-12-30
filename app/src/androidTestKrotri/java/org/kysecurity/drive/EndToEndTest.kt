@@ -68,10 +68,36 @@ class EndToEndTest {
         assertTrue((landed(link) as HostedSignIn.Outcome.Done).first)
         val s = session
         assertTrue(s.token.startsWith("kyd_ro."))
-        val asked = screen() as VaultScreen.Panel
-        assertEquals(VaultScreen.Kind.ASK, asked.kind)
-        Vaults.confirmReduced(app, s, (asked.yes as Choice.OpenReduced).vault)
+        val known = { FloorsStore(app, s.org, s.userId).knownVault() }
+        fun refused(mode: String, title: Int?) {
+            e2e("mode", mode)
+            val p = screen() as VaultScreen.Panel
+            assertEquals(mode, VaultScreen.Kind.REFUSED to title, p.kind to p.title)
+            assertFalse(mode, p.yes is Choice.OpenReduced || p.no is Choice.OpenReduced)
+        }
+        fun asked(mode: String, instead: String? = null): String {
+            e2e("mode", mode)
+            val p = Vaults.personal(app, s, emptyList(), instead) as VaultScreen.Panel
+            assertEquals(mode, VaultScreen.Kind.ASK to R.string.vault_reduced_title, p.kind to p.title)
+            return (p.yes as Choice.OpenReduced).vault
+        }
+        refused("somebody-elses", R.string.vault_not_own_title)
+        refused("made-up", null)
+        refused("earlier-key-unproven", R.string.vault_own_key_title)
+        val early = asked("earlier-key")
+        val another = asked("another")
+        val own = asked("")
+        assertEquals(3, setOf(early, another, own).size)
+        assertEquals("the question stays until it is answered", own, asked(""))
+        assertNull("nothing was agreed to", known())
+        Vaults.confirmReduced(app, s, own)
         val vault = files()
+        assertEquals(own, known())
+        files() // known now: no question
+        assertEquals("another one of this person is a question again", another, asked("another", instead = another))
+        assertEquals(own, known())
+        e2e("mode", "")
+        files()
         // The folder a friend shares with this person is in the browser only, and is no trouble here.
         assertEquals(setOf("Papers", "Plan.txt"), vault.list("").map { it.name }.toSet())
         Vaults.open(app, s, vault, vault.plan()).use { plan ->

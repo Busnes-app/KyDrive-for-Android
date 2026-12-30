@@ -43,9 +43,6 @@ class ServerTrust(private val identityOrigin: String, json: String) {
 
 internal fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else List(length()) { getString(it) }
 
-/** What the server's list showed a workspace as. One served as the other is refused. */
-enum class VaultKind(val id: String) { WORKSPACE("workspace"), PEOPLE("people") }
-
 /** A restored copy the person is asked about: [id] agrees to it, [signer] accepted the loss of what came after [from], up to [lost]. */
 data class Restart(val id: String, val signer: String, val from: Long, val lost: Long, val announced: Boolean)
 
@@ -58,7 +55,7 @@ data class KeyChange(val user: String, val known: String, val now: String)
  */
 class VaultOutcome(
     val code: String,
-    /** Opened with less to compare than usual, and not confirmed by the person since. */
+    /** The person has not said yet that this is their own workspace, or it was opened with less to compare than usual. */
     val reduced: Boolean,
     val held: Boolean,
     /** Whose record space is used up: account, org, instance or nobody's. */

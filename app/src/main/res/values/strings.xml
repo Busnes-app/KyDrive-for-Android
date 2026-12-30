@@ -212,10 +212,11 @@
     <string name="back">Back</string>
 
     <!-- An encrypted workspace: what its check found, and what the person is asked. -->
-    <string name="vault_reduced_title">Nothing earlier to compare with</string>
-    <string name="vault_reduced">There is no earlier record of this workspace to compare with yet, so the app can\'t check whether these are the newest files. From now on this phone will notice if older ones are shown.</string>
+    <string name="vault_reduced_title">Are these your own files?</string>
+    <string name="vault_reduced_own">The server says that this is your My files. Your account created this workspace, but the app can\'t tell it from another one your account created. Continue only if you expect your own files here.</string>
+    <string name="vault_reduced">This phone may have nothing earlier to compare with yet, so the app can\'t be sure that these are the newest files. After you continue, it will notice if older ones are shown.</string>
     <string name="vault_reduced_normal">This is normal the first time you open a workspace on this phone, or after its data was cleared.</string>
-    <string name="vault_reduced_open">Open the files</string>
+    <string name="vault_reduced_open">Yes, open my files</string>
     <string name="vault_not_opened_title">Not opened</string>
     <string name="vault_not_opened">Your files were not opened on this phone. Try again when you are ready.</string>
     <string name="vault_restored_title">This workspace was restored</string>
@@ -271,6 +272,10 @@
     <string name="vault_restore_closed">This workspace is closed after a restore. Your files are still there. Tell your administrator.</string>
     <string name="vault_key_lost">The server has no encryption key for one of this workspace\'s members, so it can\'t be checked. Tell your administrator.</string>
     <string name="vault_founder_changed">This workspace\'s encrypted history no longer starts from the key this phone saw first. Someone may have replaced it. Do not add files; tell your administrator.</string>
+    <string name="vault_not_own_title">This isn\'t your own workspace</string>
+    <string name="vault_not_own">The server shows a workspace here that your account didn\'t create. Nothing was opened. Do not add files; tell your administrator.</string>
+    <string name="vault_own_key_title">This phone can\'t confirm that this workspace is yours</string>
+    <string name="vault_own_key">It was created with an earlier encryption key of your account, and nothing proves that this phone\'s key replaced that one. Nothing was opened. If you replaced your key yourself, use the browser for these files. If not, tell your administrator.</string>
     <string name="vault_refused">This workspace\'s encrypted history could not be checked. Do not add files; tell your administrator.</string>
     <string name="vault_note_cancelled">This workspace has too many canceled changes, so it is read-only on all your devices. To keep working, a manager must move its files to a new workspace.</string>
     <string name="vault_note_account_cancelled">This account has too many canceled changes across its encrypted workspaces, so this one is read-only on all your devices. Moving its files to a new workspace won\'t help. Tell your administrator.</string>

@@ -36,7 +36,7 @@ internal sealed class Choice(@StringRes val label: Int) {
     data object Browser : Choice(R.string.open_browser)
     data object NotNow : Choice(R.string.lock_offer_later)
 
-    /** Opens [vault] although there is nothing earlier to compare it with. */
+    /** The person says that [vault] is their own workspace. */
     data class OpenReduced(val vault: String) : Choice(R.string.vault_reduced_open)
 
     /** Opens the restored copy that [restart] names. */
@@ -99,7 +99,7 @@ private fun otherVault(vault: String?) = VaultScreen.Panel(
 internal fun vaultScreen(id: String, o: VaultOutcome, vault: CheckedVault?, me: String): VaultScreen {
     if (vault != null) {
         if (!o.reduced) return VaultScreen.Files(vault, note(o))
-        return VaultScreen.Panel(VaultScreen.Kind.ASK, R.string.vault_reduced_title, listOf(Say(R.string.vault_reduced), Say(R.string.vault_reduced_normal)), Choice.OpenReduced(id), Choice.NotNow)
+        return VaultScreen.Panel(VaultScreen.Kind.ASK, R.string.vault_reduced_title, listOf(Say(R.string.vault_reduced_own), Say(R.string.vault_reduced), Say(R.string.vault_reduced_normal)), Choice.OpenReduced(id), Choice.NotNow)
     }
     val restart = o.restart
     if (restart != null) {
@@ -140,6 +140,8 @@ internal fun vaultScreen(id: String, o: VaultOutcome, vault: CheckedVault?, me: 
         "restore_closed" -> refused(R.string.vault_restore_closed)
         "key_lost" -> refused(R.string.vault_key_lost)
         "founder_changed" -> refused(R.string.vault_founder_changed)
+        "not_own_workspace" -> refused(R.string.vault_not_own, R.string.vault_not_own_title)
+        "own_key_unproven" -> VaultScreen.Panel(VaultScreen.Kind.REFUSED, R.string.vault_own_key_title, listOf(Say(R.string.vault_own_key)), Choice.Browser, Choice.Retry)
         else -> refused(R.string.vault_refused) // also a code newer than this app
     }
 }

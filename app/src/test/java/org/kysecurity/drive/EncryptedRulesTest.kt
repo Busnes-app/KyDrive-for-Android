@@ -23,6 +23,15 @@ class EncryptedRulesTest {
         assertEquals(listOf("DemoDrive.kt", "Drive.kt"), using("""\bPlainWorkspace\.of\("""))
 
     @Test
+    fun encryptedWorkspacesOfOthersStayInTheBrowser() {
+        // The library's other check is for them. The app has no way to it, and shows a signed-in phone no list of them.
+        assertEquals(emptyList<String>(), using("""\bgo\.check\("""))
+        assertEquals(listOf("VaultClients.kt"), using("""\bgo\.checkOwn\("""))
+        val main = sources.single { it.name == "MainActivity.kt" }.readText()
+        assertTrue("if (forTab != R.id.nav_files) return Loaded(top, emptyList(), null, session = now, panel = sharedInBrowser)" in main)
+    }
+
+    @Test
     fun theBrowserButtonOpensOnlyTheLinkedServer() {
         val main = sources.single { it.name == "MainActivity.kt" }.readText()
         assertEquals(setOf("s.origin", "\"\$base/api/sso/kysignon/login\""), Regex("""(?<!fun )\bbrowse\(([^)]*)\)""").findAll(main).map { it.groupValues[1] }.toSet())

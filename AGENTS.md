@@ -152,7 +152,7 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
   job builds the pinned commit in `.github/workflows/ci.yml` and fails if the test skipped.
   Bump that pin when the app needs a newer route.
 - `EndToEndTest` runs everything below the screens against the server pinned in `gocore/kydrive-server`, with an
-  encrypted workspace and a folder shared by a friend: sign-in, folders, open, save, old and missing answers, revocation, a file another app holds open at a lock and a revocation, and the app killed
+  encrypted workspace, other workspaces the server names in its place, and a folder shared by a friend: sign-in, the question whose files these are, folders, open, save, old and missing answers, revocation, a file another app holds open at a lock and a revocation, and the app killed
   during a sign-in, a download and an erase. `ci-end-to-end` starts that server (`scripts/e2e/server.sh`),
   builds with `-Pe2eServer` and `-PscreenshotCa`, and runs `scripts/e2e/run.sh`; every other run skips the test.
   Not covered: the screens, a real browser and KyIdentity. The server's part, `phone_server_test.go.txt`, uses that repository's
