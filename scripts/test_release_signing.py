@@ -76,9 +76,12 @@ class BuildOnlyTest(unittest.TestCase):
     WORKFLOW = (ROOT / ".github/workflows/release.yml").read_text()
 
     def test_publish_is_off_by_default(self):
-        publish = self.WORKFLOW.split("\n      publish:\n", 1)[1].split("\n\npermissions:", 1)[0]
+        publish = self.WORKFLOW.split("\n      publish:\n", 1)[1].split("\n      upload_play:\n", 1)[0]
         self.assertIn("\n        default: false\n", publish)
         self.assertIn("\n        type: boolean", publish)
+        upload_play = self.WORKFLOW.split("\n      upload_play:\n", 1)[1].split("\n\npermissions:", 1)[0]
+        self.assertIn("\n        default: false\n", upload_play)
+        self.assertIn("\n        type: boolean", upload_play)
 
     def test_every_public_step_needs_publish(self):
         job = self.WORKFLOW.split("\n  sign-and-publish:\n", 1)[1].split("\n  publish-play:\n", 1)
@@ -87,7 +90,7 @@ class BuildOnlyTest(unittest.TestCase):
         self.assertEqual(len(public), 2)
         for step in public:
             self.assertIn("\n        if: ${{ inputs.publish }}\n", step)
-        self.assertIn("\n    if: github.ref == 'refs/heads/main' && inputs.publish\n", job[1])
+        self.assertIn("\n    if: github.ref == 'refs/heads/main' && (inputs.publish || inputs.upload_play)\n", job[1])
         # Nothing before the signing job can write to the repository.
         self.assertNotIn("contents: write", self.WORKFLOW.split("\n  sign-and-publish:\n", 1)[0])
 
