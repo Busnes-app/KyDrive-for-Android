@@ -43,6 +43,8 @@ def check(production: Path, staging: Path) -> None:
             if value in test_values:
                 raise SystemExit(f'{production}: {name} is a staging key')
     print(f'{production}: the witness key is set and is not a staging key.')
+    if not keys.get('seen_witness_key'):
+        print(f'{production}: seen_witness_key is empty; the app is built for a server without a second witness.')
 
 
 if __name__ == '__main__':

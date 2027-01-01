@@ -199,7 +199,8 @@
   By default a run stops after signing and keeps only the Play bundle as the `play-bundle` artifact; the
   provenance record, the tag and the GitHub release need the input `publish`.
   `scripts/check_release_trust.py` stops both kinds of run before the build if `app/trust/production.json`
-  has no witness key, a malformed one, or staging's.
+  has no witness key, a malformed one, or staging's. An empty `seen_witness_key` passes and is named in the
+  run's log: the app then tells the library that there is no second witness (`no_seen_witness`).
   `validate-and-build` checks out `github.sha`, verifies `main` ancestry, matches `version`
   against `app/build.gradle.kts`, enforces monotonic `versionCode` and non-decreasing
   `versionName`, runs `scripts/check-no-binaries.sh`, builds unsigned `krotriPlay` AAB and
