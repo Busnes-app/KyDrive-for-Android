@@ -26,6 +26,9 @@ Before publishing a user release:
 6. Verify production configuration excludes test CAs, fixture keys and screenshot
    exceptions; use an approved signing and distribution process.
 
+The release workflow makes nothing public by default: it signs the Play bundle and keeps it as a build
+artifact. The tag and the GitHub release need a separate run with `publish` switched on.
+
 Installing an APK signed with another key is not an ordinary update. Document channel
 or signing-key migrations before release, including whether uninstall/relink is needed
 and what local data is removed.

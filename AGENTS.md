@@ -128,9 +128,13 @@ Read [docs/agents/local-contracts.md](docs/agents/local-contracts.md) before cha
 - `scripts/emulator-ready.sh` waits until the emulator's first start is over (`settle`) and closes
   "isn't responding" windows of other apps, never one of ours (`windows`). It and its test are the
   same files in every Android repository: change them in all.
-- **Play upload:** the last job of `release.yml`, `publish-play`, sends the signed bundle to Play's
-  internal track as a draft, which somebody rolls out in the console. Without
-  `PLAY_SERVICE_ACCOUNT_JSON` in the `release` environment it only warns.
+- **Release runs:** `release.yml` only signs the Play bundle and keeps it as the `play-bundle` artifact
+  (7 days; in a public repository anyone signed in to GitHub can download it). It makes a tag, a
+  provenance record and a public GitHub release only when started with `publish`. Both kinds of run refuse an empty
+  or staging key in `app/trust/production.json` (`scripts/check_release_trust.py`).
+- **Play upload:** somebody uploads that bundle in Play Console. Only a `publish` run has the last job,
+  `publish-play`, which sends it to Play's internal track as a draft; without
+  `PLAY_SERVICE_ACCOUNT_JSON` in the `release` environment it only warns. Play takes each `versionCode` once.
 - CI runs `./gradlew testKrotriPlayDebugUnitTest testKrotriGithubDebugUnitTest testKrotriFdroidDebugUnitTest testKyFdroidDebugUnitTest testKrotriGithubStagingUnitTest lintKrotriPlayDebug lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug compileKrotriPlayDebugAndroidTestKotlin compileKyFdroidDebugAndroidTestKotlin resolveAndroidTestDependencies checkExportedComponents{KrotriPlay,KrotriGithub,KrotriFdroid,KyFdroid}{Debug,Release} checkExportedComponentsKrotriGithubStaging` plus `python3 -m unittest discover -s scripts -p 'test_*.py' -v` (shared `scripts/release_verify.py` SHA-256 guard, `release.yml` parity, and hostile fixtures) in `ci-unit-tests` (warming the UTP/androidTest dependency cache for read-only emulator jobs) and `./gradlew :app:assembleRelease -x lintVitalKrotriPlayRelease -x lintVitalKrotriGithubRelease -x lintVitalKrotriFdroidRelease -x lintVitalKyFdroidRelease` plus canonical ZIP and fixture checks in `ci-release-build` (full lint already runs in `ci-unit-tests`). `SourceRulesTest` checks the rules above that a reviewer would
   otherwise have to remember: no logging, every activity extends `SecureActivity` (zxing's
   scanner calls `secureWindow` instead), `core` has no Android imports, and the backup and

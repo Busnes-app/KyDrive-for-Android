@@ -7,6 +7,11 @@ on:
         description: 'App versionName on main to build, sign, and release (e.g. 0.1.2)'
         required: true
         type: string
+      publish:
+        description: 'Also create the tag and the PUBLIC GitHub release. Off: only sign the Play bundle and keep it as the play-bundle artifact.'
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -208,6 +213,8 @@ jobs:
             echo "version=${VERSION}"
             echo "version_code=${version_code}"
           } >> "$GITHUB_OUTPUT"
+      - name: Refuse a build without production's witness key
+        run: python3 scripts/check_release_trust.py app/trust/production.json app/trust/staging.json
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - run: scripts/check-no-binaries.sh
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -1326,11 +1333,13 @@ jobs:
             "krotri-drive-${TAG}-fdroid.apk" \
             > SHA256SUMS.txt)
       - name: Attest build provenance
+        if: ${{ inputs.publish }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.1.0
         with:
           subject-path: release-dist/*
       # Before the release is public: a version whose bundle never reached Play would be used up.
-      - name: Hand the signed Play bundle to publish-play
+      # Without `publish` the run ends here, and somebody uploads this bundle in Play Console.
+      - name: Keep the signed Play bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: play-bundle
@@ -1340,6 +1349,7 @@ jobs:
           overwrite: true
 
       - name: Create tag, stage draft release, verify asset digests, and publish
+        if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.validate-and-build.outputs.tag }}
@@ -1437,7 +1447,7 @@ jobs:
   publish-play:
     name: upload play bundle to internal track
     needs: sign-and-publish
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release

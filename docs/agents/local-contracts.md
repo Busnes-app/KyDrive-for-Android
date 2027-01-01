@@ -196,6 +196,11 @@
 - Signed release artifacts are built unsigned and then inspected, signed, attested, tagged,
   and published by `.github/workflows/release.yml` (`workflow_dispatch` on `main` with the
   `version` input; protected by `concurrency: release`; never push release tags by hand).
+  By default a run stops after signing and keeps only the Play bundle as the `play-bundle` artifact; the
+  provenance record, the tag and the GitHub release need the input `publish`.
+  `scripts/check_release_trust.py` stops both kinds of run before the build if `app/trust/production.json`
+  has no witness key, a malformed one, or staging's. An empty `seen_witness_key` passes and is named in the
+  run's log: the app then tells the library that there is no second witness (`no_seen_witness`).
   `validate-and-build` checks out `github.sha`, verifies `main` ancestry, matches `version`
   against `app/build.gradle.kts`, enforces monotonic `versionCode` and non-decreasing
   `versionName`, runs `scripts/check-no-binaries.sh`, builds unsigned `krotriPlay` AAB and
@@ -222,7 +227,7 @@
   `--min-sdk-version 31`), verifies certificate SHA-256 on every signed file, verifies via a
   single entry point that every ZIP entry's decompressed content is unchanged (allowing only
   `META-INF/MANIFEST.MF`, `META-INF/RELEASE.SF`, and `META-INF/RELEASE.{RSA,EC,DSA}` on the
-  AAB and zero added entries on APKs), attests provenance for `github.sha`, creates
+  AAB and zero added entries on APKs), and with `publish` attests provenance for `github.sha`, creates
   `refs/tags/v<version>` via the Git Refs API and reads it back, uploads to a draft release,
   verifies asset names, `state=uploaded`, sizes, and `sha256:` digests by release ID, and
   publishes. Halfway recovery: a failed release can leave a harmless public provenance record;
