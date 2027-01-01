@@ -12,6 +12,11 @@ on:
         required: false
         default: false
         type: boolean
+      upload_play:
+        description: 'Upload the signed Play bundle to the Google Play internal track as a draft (no tag or public GitHub release unless publish is also set).'
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -1447,7 +1452,7 @@ jobs:
   publish-play:
     name: upload play bundle to internal track
     needs: sign-and-publish
-    if: github.ref == 'refs/heads/main' && inputs.publish
+    if: github.ref == 'refs/heads/main' && (inputs.publish || inputs.upload_play)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release

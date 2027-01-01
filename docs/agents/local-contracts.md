@@ -196,8 +196,9 @@
 - Signed release artifacts are built unsigned and then inspected, signed, attested, tagged,
   and published by `.github/workflows/release.yml` (`workflow_dispatch` on `main` with the
   `version` input; protected by `concurrency: release`; never push release tags by hand).
-  By default a run stops after signing and keeps only the Play bundle as the `play-bundle` artifact; the
-  provenance record, the tag and the GitHub release need the input `publish`.
+  By default a run stops after signing and keeps only the Play bundle as the `play-bundle` artifact;
+  `upload_play` uploads that signed bundle to Play's internal track as a draft without creating a tag
+  or GitHub release, and the provenance record, tag and GitHub release need the input `publish`.
   `scripts/check_release_trust.py` stops both kinds of run before the build if `app/trust/production.json`
   has no witness key, a malformed one, or staging's. An empty `seen_witness_key` passes and is named in the
   run's log: the app then tells the library that there is no second witness (`no_seen_witness`).
