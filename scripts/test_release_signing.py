@@ -1,4 +1,4 @@
-"""Exercise the signing step of release.yml without keys."""
+"""Exercise the signing step of release.yml without keys, and check what a run may make public."""
 import os
 from pathlib import Path
 import subprocess
@@ -68,6 +68,37 @@ class SignedBundleTest(unittest.TestCase):
         script = workflow_step(SIGNING_STEP)
         self.assertEqual(script.count('"${apksigner}" sign'), 1)
         self.assertIn("--v4-signing-enabled false", script)
+
+
+class BuildOnlyTest(unittest.TestCase):
+    """A run makes nothing public unless it was started with `publish`."""
+
+    WORKFLOW = (ROOT / ".github/workflows/release.yml").read_text()
+
+    def test_publish_is_off_by_default(self):
+        publish = self.WORKFLOW.split("\n      publish:\n", 1)[1].split("\n\npermissions:", 1)[0]
+        self.assertIn("\n        default: false\n", publish)
+        self.assertIn("\n        type: boolean", publish)
+
+    def test_every_public_step_needs_publish(self):
+        job = self.WORKFLOW.split("\n  sign-and-publish:\n", 1)[1].split("\n  publish-play:\n", 1)
+        public = [step for step in job[0].split("\n      - ")[1:]
+                  if any(mark in step for mark in ("attest-build-provenance", "git/refs", "gh release", "draft=false"))]
+        self.assertEqual(len(public), 2)
+        for step in public:
+            self.assertIn("\n        if: ${{ inputs.publish }}\n", step)
+        self.assertIn("\n    if: github.ref == 'refs/heads/main' && inputs.publish\n", job[1])
+        # Nothing before the signing job can write to the repository.
+        self.assertNotIn("contents: write", self.WORKFLOW.split("\n  sign-and-publish:\n", 1)[0])
+
+    def test_the_bundle_is_kept_in_both_kinds_of_run(self):
+        step = self.WORKFLOW.split("- name: Keep the signed Play bundle\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertNotIn("if: ", step.replace("if-no-files-found: ", ""))
+        self.assertIn("path: release-dist/*-play.aab", step)
+
+    def test_the_key_is_checked_before_the_build(self):
+        check = self.WORKFLOW.index("python3 scripts/check_release_trust.py app/trust/production.json app/trust/staging.json")
+        self.assertLess(check, self.WORKFLOW.index(":app:bundleKrotriPlayRelease"))
 
 
 if __name__ == "__main__":
