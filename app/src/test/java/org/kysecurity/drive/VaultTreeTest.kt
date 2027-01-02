@@ -67,4 +67,14 @@ class VaultTreeTest {
         assertEquals(listOf("a", "b"), searchVault(cyclic, "match", "unreadable").map { it.item.id })
         assertEquals(listOf("a"), searchVault(cyclic, "match", "unreadable", limit = 1).map { it.item.id })
     }
+
+    @Test
+    fun searchKeepsBestOrderedLimitAndHonorsItemBudget() {
+        val many = (1..10).map { i ->
+            VaultItem("f$i", folder = false, parent = "", live = true, latest = 1, size = 1, name = "item-%02d.txt".format(11 - i))
+        }.toTypedArray()
+        val big = TreeVault(*many)
+        assertEquals(listOf("item-01.txt", "item-02.txt", "item-03.txt"), searchVault(big, "item", "unreadable", limit = 3).map { it.name })
+        assertEquals(listOf("item-08.txt", "item-09.txt", "item-10.txt"), searchVault(big, "item", "unreadable", limit = 10, maxItems = 3).map { it.name })
+    }
 }

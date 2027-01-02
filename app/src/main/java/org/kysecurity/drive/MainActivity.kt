@@ -89,6 +89,15 @@ class MainActivity : SecureActivity() {
     private var instead: String? = null
     private var noted: Say? = null
     private var opening: Dialog? = null
+    /** A session-scoped dialog (search or versions); dismissed on pause, destroy, or session change. */
+    private var modal: Dialog? = null
+
+    private fun showModal(dialog: Dialog) {
+        modal?.dismiss()
+        modal = dialog
+        dialog.setOnDismissListener { if (modal === dialog) modal = null }
+        dialog.show()
+    }
 
     /**
      * A folder on screen. [workspace] is null for the Shared root; [direct] lists through the
@@ -217,11 +226,15 @@ class MainActivity : SecureActivity() {
     override fun onPause() {
         super.onPause()
         Work.changed = null
+        modal?.dismiss()
+        modal = null
     }
 
     override fun onDestroy() {
         super.onDestroy()
         opening?.dismiss() // its download ends with this screen
+        modal?.dismiss()
+        modal = null
     }
 
     // ---- browsing ----
@@ -555,19 +568,25 @@ class MainActivity : SecureActivity() {
                     if (v.number == listed.item.latest) getString(R.string.version_current, v.number, size)
                     else getString(R.string.version_item, v.number, size)
                 }.toTypedArray()
-                MaterialAlertDialogBuilder(this@MainActivity)
-                    .setTitle(getString(R.string.versions_of, row.name))
-                    .setItems(labels) { _, i ->
-                        val chosen = versions[i]
-                        MaterialAlertDialogBuilder(this@MainActivity)
-                            .setTitle(getString(R.string.version_title, chosen.number))
-                            .setItems(arrayOf(getString(R.string.open), getString(R.string.save_to_device))) { _, action ->
-                                if (action == 0) view(updated, chosen, allowTrashed)
-                                else saveAs(row.name) { save(updated, it, chosen, allowTrashed) }
-                            }
-                            .show()
-                    }
-                    .show()
+                showModal(
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle(getString(R.string.versions_of, row.name))
+                        .setItems(labels) { _, i ->
+                            if (session?.token != s.token || paused != null) return@setItems
+                            val chosen = versions[i]
+                            showModal(
+                                MaterialAlertDialogBuilder(this@MainActivity)
+                                    .setTitle(getString(R.string.version_title, chosen.number))
+                                    .setItems(arrayOf(getString(R.string.open), getString(R.string.save_to_device))) { _, action ->
+                                        if (session?.token != s.token || paused != null) return@setItems
+                                        if (action == 0) view(updated, chosen, allowTrashed)
+                                        else saveAs(row.name) { save(updated, it, chosen, allowTrashed) }
+                                    }
+                                    .create(),
+                            )
+                        }
+                        .create(),
+                )
             }.onFailure { failed(s, it) }
         }
     }
@@ -635,6 +654,7 @@ class MainActivity : SecureActivity() {
     }
 
     private fun search() {
+        val s = session ?: return
         val p = stack.lastOrNull() ?: return
         if (!p.sealed || p.trash || panel != null) return
         val field = privateText(this, p.query.orEmpty()).apply { hint = getString(R.string.search_hint) }
@@ -643,8 +663,13 @@ class MainActivity : SecureActivity() {
             .setView(LinearLayout(this).apply { setPadding(48, 16, 48, 0); addView(field, LinearLayout.LayoutParams(-1, -2)) })
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.search, null)
-            .show()
+            .create()
+        showModal(dialog)
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            if (session?.token != s.token || paused != null) {
+                dialog.dismiss()
+                return@setOnClickListener
+            }
             val query = field.text.toString().trim()
             if (query.isEmpty()) return@setOnClickListener
             dialog.dismiss()
@@ -877,6 +902,10 @@ class MainActivity : SecureActivity() {
         instead = null
         noted = null
         saving = null
+        modal?.dismiss()
+        modal = null
+        opening?.dismiss()
+        opening = null
     }
 
     // ---- linking ----

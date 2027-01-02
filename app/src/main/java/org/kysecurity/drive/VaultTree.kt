@@ -1,6 +1,7 @@
 package org.kysecurity.drive
 
 import org.kysecurity.drive.core.VaultItem
+import java.util.PriorityQueue
 
 /** One ancestor folder on the path from the top of an encrypted workspace. */
 internal data class VaultTrail(val id: String, val name: String)
@@ -14,17 +15,25 @@ private const val MAX_DEPTH = 64
 /** Maximum folders visited in one walk so a malformed tree cannot loop or stall. */
 private const val MAX_FOLDERS = 10_000
 
+/** Maximum total items inspected in one walk so an oversized workspace bounds CPU and memory. */
+internal const val MAX_WALK_ITEMS = 50_000
+
 /** Maximum search results returned from one encrypted workspace. */
 internal const val MAX_SEARCH_RESULTS = 200
+
+private val hitOrder: Comparator<VaultHit> = compareBy<VaultHit> { if (it.item.folder) 0 else 1 }
+    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.trail.joinToString("/") { t -> t.name } }
+    .thenBy { it.item.id }
 
 /**
  * Top-level trashed items across all live folders of [vault], each with the live folder [VaultHit.trail]
  * it was trashed from. Children inside a trashed folder are not flattened here; opening the trashed folder
  * lists them.
  */
-internal fun vaultTrash(vault: CheckedVault, unreadable: String): List<VaultHit> {
+internal fun vaultTrash(vault: CheckedVault, unreadable: String, maxItems: Int = MAX_WALK_ITEMS): List<VaultHit> {
     val hits = mutableListOf<VaultHit>()
-    walkLive(vault, unreadable) { child, trail ->
+    walkLive(vault, unreadable, maxItems) { child, trail ->
         if (!child.live) hits += VaultHit(child, child.name ?: unreadable, trail)
     }
     return hits
@@ -44,37 +53,48 @@ internal fun vaultTrashFolderExists(vault: CheckedVault, folderPath: List<String
 
 /**
  * Searches live items of [vault] on this phone by case-insensitive substring match against [query].
- * Sends nothing over the network. Items whose names cannot be read are skipped. Folders come before files,
- * then by name, path and ID, capped at [limit].
+ * Sends nothing over the network. Items whose names cannot be read are skipped. Keeps at most [limit]
+ * best-ordered hits in memory (folders before files, then by name, path and ID), walking at most [maxItems] items.
  */
-internal fun searchVault(vault: CheckedVault, query: String, unreadable: String, limit: Int = MAX_SEARCH_RESULTS): List<VaultHit> {
+internal fun searchVault(
+    vault: CheckedVault,
+    query: String,
+    unreadable: String,
+    limit: Int = MAX_SEARCH_RESULTS,
+    maxItems: Int = MAX_WALK_ITEMS,
+): List<VaultHit> {
     val needle = query.trim()
     if (needle.isEmpty() || limit <= 0) return emptyList()
-    val hits = mutableListOf<VaultHit>()
-    walkLive(vault, unreadable) { child, trail ->
+    // Max-heap by hitOrder so the worst kept hit sits at the head and memory stays O(limit).
+    val best = PriorityQueue(limit + 1, hitOrder.reversed())
+    walkLive(vault, unreadable, maxItems) { child, trail ->
         if (child.live && child.name != null && child.name.contains(needle, ignoreCase = true)) {
-            hits += VaultHit(child, child.name, trail)
+            val hit = VaultHit(child, child.name, trail)
+            if (best.size < limit) {
+                best.add(hit)
+            } else if (hitOrder.compare(hit, best.peek()) < 0) {
+                best.poll()
+                best.add(hit)
+            }
         }
     }
-    return hits.sortedWith(
-        compareBy<VaultHit> { if (it.item.folder) 0 else 1 }
-            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
-            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.trail.joinToString("/") { t -> t.name } }
-            .thenBy { it.item.id },
-    ).take(limit)
+    return best.sortedWith(hitOrder)
 }
 
-/** Breadth-first walk over live folders starting from the root, passing every child of each live folder to [visit] once. */
-private fun walkLive(vault: CheckedVault, unreadable: String, visit: (VaultItem, List<VaultTrail>) -> Unit) {
+/** Breadth-first walk over live folders starting from the root, passing at most [maxItems] distinct items to [visit]. */
+private fun walkLive(vault: CheckedVault, unreadable: String, maxItems: Int, visit: (VaultItem, List<VaultTrail>) -> Unit) {
+    if (maxItems <= 0) return
     val queue = ArrayDeque<Pair<String, List<VaultTrail>>>()
     val visitedFolders = HashSet<String>()
     val seenItems = HashSet<String>()
+    var processed = 0
     visitedFolders.add("")
     queue.addLast("" to emptyList())
-    while (queue.isNotEmpty()) {
+    while (queue.isNotEmpty() && processed < maxItems) {
         val (folder, trail) = queue.removeFirst()
         for (child in vault.list(folder)) {
             if (!seenItems.add(child.id)) continue
+            if (++processed > maxItems) return
             visit(child, trail)
             if (child.live && child.folder && trail.size < MAX_DEPTH && visitedFolders.size < MAX_FOLDERS && visitedFolders.add(child.id)) {
                 queue.addLast(child.id to (trail + VaultTrail(child.id, child.name ?: unreadable)))
