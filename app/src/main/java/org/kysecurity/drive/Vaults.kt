@@ -9,6 +9,7 @@ import org.kysecurity.drive.core.ServerTrust
 import org.kysecurity.drive.core.VaultAccess
 import org.kysecurity.drive.core.VaultError
 import org.kysecurity.drive.core.VaultItem
+import org.kysecurity.drive.core.VaultVersion
 import org.kysecurity.drive.core.onThisPhone
 import org.kysecurity.drive.core.personalVault
 import org.kysecurity.drive.core.sealedSize
@@ -128,15 +129,38 @@ internal object Vaults {
     fun recheck(context: Context, session: Session) = client(context, session).recheck()
 
     /**
-     * Downloads the newest version of [item], a file of the personal workspace [vault], and opens it once all of it
-     * is checked. When the check behind [vault] is no longer good, the workspace is checked again first ([LastCheck]).
-     * What is stored stays encrypted, and its file has no name before the first byte arrives, so it is
-     * gone however this ends. [progress] hears how many percent have arrived.
+     * Lists the stored versions of [item], newest first, along with the confirmed workspace they came from.
+     * Rechecks the personal workspace first when the check behind [vault] is no longer good ([LastCheck]).
      */
-    fun open(context: Context, session: Session, vault: CheckedVault, item: VaultItem, progress: (Int) -> Unit = {}): OpenVaultFile {
+    fun versions(
+        context: Context,
+        session: Session,
+        vault: CheckedVault,
+        item: VaultItem,
+        allowTrashed: Boolean = false,
+    ): LastCheck.ListedVersions {
         val app = context.applicationContext
-        return last.open(vault, item, phoneTime(app), { personal(app, session, emptyList(), null) }) { from, entry, stands ->
-            download(app, session, from, entry.id, entry.latest, checkNotNull(entry.size), stands, progress)
+        return last.versions(vault, item, phoneTime(app), { personal(app, session, emptyList(), null) }, allowTrashed)
+    }
+
+    /**
+     * Downloads [version] (or the newest version when null) of [item], a file of the personal workspace [vault],
+     * and opens it once all of it is checked. When the check behind [vault] is no longer good, the workspace is
+     * checked again first ([LastCheck]). What is stored stays encrypted, and its file has no name before the first
+     * byte arrives, so it is gone however this ends. [progress] hears how many percent have arrived.
+     */
+    fun open(
+        context: Context,
+        session: Session,
+        vault: CheckedVault,
+        item: VaultItem,
+        version: Long? = null,
+        allowTrashed: Boolean = false,
+        progress: (Int) -> Unit = {},
+    ): OpenVaultFile {
+        val app = context.applicationContext
+        return last.open(vault, item, phoneTime(app), { personal(app, session, emptyList(), null) }, version, allowTrashed) { from, entry, chosen, stands ->
+            download(app, session, from, entry.id, chosen.number, chosen.size, stands, progress)
         }
     }
 

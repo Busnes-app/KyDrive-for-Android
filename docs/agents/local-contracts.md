@@ -129,11 +129,12 @@
   person agrees, and it is noted only once its files show. A damaged note is an error, never a first use.
 - `vaultScreen` maps every result of a check to files or to a text, a code it doesn't know to a refusal. A first
   open and a restored copy ask before anything shows. A refusal is checked again on every load and never replaced by a failed request.
-- `LastCheck` holds the newest result of a personal check. `Vaults.open` uses a screen's workspace only while that result is good,
-  and checks again otherwise. A question or a refusal, found by any later check, ends every file and save from an earlier one.
+- `LastCheck` holds the newest result of a personal check. `Vaults.open` and `Vaults.versions` use a screen's workspace only while that result is good,
+  and check again otherwise; opening a specific version confirms it against the checked workspace's version list, and trashed reads require `allowTrashed`. A question or a refusal, found by any later check, ends every file and save from an earlier one.
   Trouble ends nothing. What it ends for other apps is closed too (`OpenProvider.forget`). While a check runs, every read and save waits for it (`stands`; never on the main thread or inside a check),
   but only until `WAIT_MS` after it began, whatever it waits for itself; then it throws `StillChecking`, and a later read may go on.
   When checks overlap, the newest one that said something counts. A second question (`sure`) closes with the panel it is about. `KeptScreen` is only what the screen draws, and is dropped when `Vaults.stands` says so.
+- `VaultTree.kt` walks the confirmed personal workspace on-device for encrypted **Search** (`searchVault`, live items only, zero network queries, `privateText` input) and encrypted **Trash** (`vaultTrash` / `vaultTrashFolderExists`, read-only).
 - A signed-in phone reads only its own workspace: no plain route, no change, no list of what others share.
 - An encrypted file given to another app is closed when it is the oldest of more than four that nobody reads
   (`RecentFiles`), and by everything that calls `OpenProvider.forget`. The newest one never goes to make room: its app may not have opened it yet.

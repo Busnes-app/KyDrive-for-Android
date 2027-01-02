@@ -52,6 +52,7 @@ import org.kysecurity.drive.core.SharedItem
 import org.kysecurity.drive.core.SignInFailed
 import org.kysecurity.drive.core.SignInProblem
 import org.kysecurity.drive.core.TlsPin
+import org.kysecurity.drive.core.VaultVersion
 import org.kysecurity.drive.core.Verdict
 import org.kysecurity.drive.core.isPinMismatch
 import org.kysecurity.drive.core.onThisPhone
@@ -88,6 +89,21 @@ class MainActivity : SecureActivity() {
     private var instead: String? = null
     private var noted: Say? = null
     private var opening: Dialog? = null
+    /** A session-scoped dialog (search or versions); dismissed on pause, destroy, or session change. */
+    private var modal: Dialog? = null
+    private var versionsJob: Job? = null
+
+    private fun showModal(dialog: Dialog) {
+        modal?.dismiss()
+        modal = null
+        if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || Lock.app.isLocked()) return
+        modal = dialog
+        dialog.setOnDismissListener { if (modal === dialog) modal = null }
+        dialog.show()
+    }
+
+    private fun canActOnSession(token: String): Boolean =
+        session?.token == token && paused == null && !Lock.app.isLocked() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !isFinishing && !isDestroyed
 
     /**
      * A folder on screen. [workspace] is null for the Shared root; [direct] lists through the
@@ -102,6 +118,7 @@ class MainActivity : SecureActivity() {
         val role: String = workspace?.role.orEmpty(),
         val trash: Boolean = false,
         val sealed: Boolean = false,
+        val query: String? = null,
     ) {
         val writable get() = role == "editor" || role == "manager"
     }
@@ -146,6 +163,7 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.panel_no).setOnClickListener { panel?.no?.let(::choose) }
         findViewById<View>(R.id.try_demo).setOnClickListener { startDemoMode() }
         findViewById<View>(R.id.up).setOnClickListener { up() }
+        findViewById<View>(R.id.search).setOnClickListener { search() }
         findViewById<View>(R.id.more).setOnClickListener { more() }
         findViewById<View>(R.id.add).setOnClickListener { add() }
         bindLegalFooter(findViewById(R.id.legal_footer))
@@ -214,11 +232,19 @@ class MainActivity : SecureActivity() {
     override fun onPause() {
         super.onPause()
         Work.changed = null
+        versionsJob?.cancel()
+        versionsJob = null
+        modal?.dismiss()
+        modal = null
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        versionsJob?.cancel()
+        versionsJob = null
         opening?.dismiss() // its download ends with this screen
+        modal?.dismiss()
+        modal = null
     }
 
     // ---- browsing ----
@@ -249,12 +275,37 @@ class MainActivity : SecureActivity() {
         is VaultScreen.Panel -> Loaded(top, emptyList(), null, session = now, panel = screen, kept = kept)
         is VaultScreen.Files -> {
             val vault = screen.vault
-            val there = path.zipWithNext().all { (up, at) -> vault.list(up.folder).any { it.id == at.folder && it.folder && it.live } }
-            val rows = if (there) vault.list(path.lastOrNull()?.folder.orEmpty()).filter { it.live } else emptyList()
-            Loaded(
-                top, Row.sorted(rows.map { Row.Sealed(it, it.name ?: getString(R.string.vault_name_unreadable), vault) }), null,
-                session = now, panel = if (there) null else folderGone, kept = kept, note = screen.note,
-            )
+            val unreadable = getString(R.string.vault_name_unreadable)
+            val current = path.lastOrNull()
+            when {
+                current?.query != null -> {
+                    val hits = searchVault(vault, current.query, unreadable)
+                    val rows = hits.map { Row.Sealed(it.item, it.name, vault, it.trail.joinToString(" / ") { t -> t.name }, it.trail) }
+                    Loaded(top, rows, null, session = now, panel = null, kept = kept, note = screen.note)
+                }
+                current?.trash == true && current.folder.isEmpty() -> {
+                    val hits = vaultTrash(vault, unreadable)
+                    val rows = Row.sorted(hits.map { Row.Sealed(it.item, it.name, vault, it.trail.joinToString(" / ") { t -> t.name }, it.trail) })
+                    Loaded(top, rows, null, session = now, panel = null, kept = kept, note = screen.note)
+                }
+                current?.trash == true -> {
+                    val trashFolders = path.filter { it.trash && it.folder.isNotEmpty() }.map { it.folder }
+                    val there = vaultTrashFolderExists(vault, trashFolders, unreadable)
+                    val rows = if (there) vault.list(current.folder) else emptyList()
+                    Loaded(
+                        top, Row.sorted(rows.map { Row.Sealed(it, it.name ?: unreadable, vault) }), null,
+                        session = now, panel = if (there) null else folderGone, kept = kept, note = screen.note,
+                    )
+                }
+                else -> {
+                    val there = path.zipWithNext().all { (up, at) -> vault.list(up.folder).any { it.id == at.folder && it.folder && it.live } }
+                    val rows = if (there) vault.list(current?.folder.orEmpty()).filter { it.live } else emptyList()
+                    Loaded(
+                        top, Row.sorted(rows.map { Row.Sealed(it, it.name ?: unreadable, vault) }), null,
+                        session = now, panel = if (there) null else folderGone, kept = kept, note = screen.note,
+                    )
+                }
+            }
         }
     }
 
@@ -395,12 +446,25 @@ class MainActivity : SecureActivity() {
 
     private fun open(row: Row) {
         val p = stack.lastOrNull() ?: return
-        if (p.trash) return actions(row)
+        if (p.trash && !(row is Row.Sealed && row.item.folder)) return actions(row)
         when (row) {
             is Row.Space -> enter(Place(row.workspace.name, row.workspace))
             is Row.Dir -> enter(Place(row.folder.name, p.workspace, row.folder.id, p.direct, p.role))
             is Row.Doc -> view(row.file)
-            is Row.Sealed -> if (row.item.folder) enter(Place(row.name, null, row.item.id, sealed = true)) else view(row)
+            is Row.Sealed -> if (row.item.folder) {
+                if (p.query != null) {
+                    val root = stack.firstOrNull() ?: Place(getString(R.string.my_files), null, sealed = true)
+                    stack.clear()
+                    stack += root
+                    for (step in row.trail) stack += Place(step.name, null, step.id, sealed = true)
+                    stack += Place(row.name, null, row.item.id, sealed = true)
+                    moved()
+                } else {
+                    enter(Place(row.name, null, row.item.id, trash = p.trash, sealed = true))
+                }
+            } else {
+                view(row, allowTrashed = p.trash)
+            }
             is Row.Direct -> {
                 val item = row.item
                 val ws = Workspace(item.workspace, item.workspaceName, "shared", item.role, 0)
@@ -450,9 +514,9 @@ class MainActivity : SecureActivity() {
      * Opens an encrypted file in another app, once all of it is here and checked. What is stored stays
      * encrypted. A cancelled one is no failure and changes nothing.
      */
-    private fun view(row: Row.Sealed) {
+    private fun view(row: Row.Sealed, version: VaultVersion? = null, allowTrashed: Boolean = false) {
         val s = session ?: return
-        val size = row.item.size ?: return snack(getString(R.string.vault_no_contents))
+        val size = version?.size ?: row.item.size ?: return snack(getString(R.string.vault_no_contents))
         val app = applicationContext
         val bar = LinearProgressIndicator(this).apply { isIndeterminate = false }
         var job: Job? = null
@@ -471,7 +535,7 @@ class MainActivity : SecureActivity() {
             try {
                 withContext(Dispatchers.IO) {
                     var last = 0
-                    file = Vaults.open(app, s, row.vault, row.item) { now ->
+                    file = Vaults.open(app, s, row.vault, row.item, version?.number, allowTrashed) { now ->
                         ensureActive()
                         if (now > last) bar.post { bar.setProgressCompat(now, true) }
                         last = now
@@ -492,6 +556,52 @@ class MainActivity : SecureActivity() {
             } finally {
                 file?.plain?.close()
                 if (!isDestroyed) dialog.dismiss()
+            }
+        }
+    }
+
+    /** Lists the stored versions of an encrypted file so the person can open or save any verified version. */
+    private fun showVersions(row: Row.Sealed, allowTrashed: Boolean) {
+        val s = session ?: return
+        if (!canActOnSession(s.token)) return
+        val app = applicationContext
+        versionsJob?.cancel()
+        versionsJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { Vaults.versions(app, s, row.vault, row.item, allowTrashed) }
+            }
+            if (!canActOnSession(s.token)) return@launch
+            result.onSuccess { listed ->
+                val versions = listed.versions
+                if (versions.isEmpty()) return@onSuccess snack(getString(R.string.no_versions))
+                val updated = row.copy(item = listed.item, vault = listed.vault)
+                val labels = versions.map { v ->
+                    val size = Formatter.formatShortFileSize(this@MainActivity, v.size)
+                    if (v.number == listed.item.latest) getString(R.string.version_current, v.number, size)
+                    else getString(R.string.version_item, v.number, size)
+                }.toTypedArray()
+                showModal(
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle(getString(R.string.versions_of, row.name))
+                        .setItems(labels) { _, i ->
+                            if (!canActOnSession(s.token)) return@setItems
+                            val chosen = versions[i]
+                            showModal(
+                                MaterialAlertDialogBuilder(this@MainActivity)
+                                    .setTitle(getString(R.string.version_title, chosen.number))
+                                    .setItems(arrayOf(getString(R.string.open), getString(R.string.save_to_device))) { _, action ->
+                                        if (!canActOnSession(s.token)) return@setItems
+                                        if (action == 0) view(updated, chosen, allowTrashed)
+                                        else saveAs(row.name) { save(updated, it, chosen, allowTrashed) }
+                                    }
+                                    .create(),
+                            )
+                        }
+                        .create(),
+                )
+            }.onFailure {
+                if (it is CancellationException) throw it
+                failed(s, it)
             }
         }
     }
@@ -518,7 +628,15 @@ class MainActivity : SecureActivity() {
             else -> null
         }
         if (p.trash) {
-            if (p.writable && item != null) choices += R.string.restore to { trash(item, false) }
+            if (row is Row.Sealed) {
+                choices += R.string.open to { if (row.item.folder) open(row) else view(row, allowTrashed = true) }
+                if (!row.item.folder && row.item.size != null) {
+                    choices += R.string.save_to_device to { saveAs(row.name) { save(row, it, allowTrashed = true) } }
+                    choices += R.string.versions to { showVersions(row, allowTrashed = true) }
+                }
+            } else if (p.writable && item != null) {
+                choices += R.string.restore to { trash(item, false) }
+            }
         } else {
             when (row) {
                 is Row.Doc -> {
@@ -526,8 +644,11 @@ class MainActivity : SecureActivity() {
                     choices += R.string.save_to_device to { saveAs(row.file) }
                 }
                 is Row.Sealed -> {
-                    choices += R.string.open to { open(row) }
-                    if (!row.item.folder && row.item.size != null) choices += R.string.save_to_device to { saveAs(row.name) { save(row, it) } }
+                    choices += R.string.open to { if (row.item.folder) open(row) else view(row, allowTrashed = false) }
+                    if (!row.item.folder && row.item.size != null) {
+                        choices += R.string.save_to_device to { saveAs(row.name) { save(row, it) } }
+                        choices += R.string.versions to { showVersions(row, allowTrashed = false) }
+                    }
                 }
                 is Row.Direct -> {
                     choices += R.string.open to { open(row) }
@@ -547,11 +668,44 @@ class MainActivity : SecureActivity() {
             .show()
     }
 
+    private fun search() {
+        val s = session ?: return
+        if (!canActOnSession(s.token)) return
+        val p = stack.lastOrNull() ?: return
+        if (!p.sealed || p.trash || panel != null) return
+        val field = privateText(this, p.query.orEmpty()).apply { hint = getString(R.string.search_hint) }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.search)
+            .setView(LinearLayout(this).apply { setPadding(48, 16, 48, 0); addView(field, LinearLayout.LayoutParams(-1, -2)) })
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.search, null)
+            .create()
+        showModal(dialog)
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setOnClickListener {
+            if (!canActOnSession(s.token)) {
+                dialog.dismiss()
+                return@setOnClickListener
+            }
+            val query = field.text.toString().trim()
+            if (query.isEmpty()) return@setOnClickListener
+            dialog.dismiss()
+            val next = Place(getString(R.string.search_results, query), null, sealed = true, query = query)
+            if (stack.lastOrNull()?.query != null) {
+                stack[stack.lastIndex] = next
+                moved()
+            } else {
+                enter(next)
+            }
+        }
+    }
+
     private fun more() {
         val p = stack.lastOrNull() ?: return
         val choices = mutableListOf<Pair<Int, () -> Unit>>(R.string.refresh to { load(again = true) })
         if (p.workspace != null && !p.trash && !p.direct) {
             choices += R.string.trash to { enter(Place(getString(R.string.trash), p.workspace, trash = true)) }
+        } else if (p.sealed && !p.trash && p.query == null && panel == null) {
+            choices += R.string.trash to { enter(Place(getString(R.string.trash), null, sealed = true, trash = true)) }
         }
         MaterialAlertDialogBuilder(this)
             .setItems(choices.map { getString(it.first) }.toTypedArray()) { _, i -> choices[i].second() }
@@ -689,13 +843,13 @@ class MainActivity : SecureActivity() {
     }
 
     /** Downloads and checks an encrypted file, then decrypts it into the document the person chose. The app's own lock doesn't stop it. */
-    private fun save(row: Row.Sealed, uri: Uri) {
+    private fun save(row: Row.Sealed, uri: Uri, version: VaultVersion? = null, allowTrashed: Boolean = false) {
         val s = session ?: return
         snack(getString(R.string.saving, row.name))
         val app = applicationContext
         val resolver = app.contentResolver
         Work.run(app, s, getString(R.string.saved, row.name)) {
-            val file = Vaults.open(app, s, row.vault, row.item) // the picker may have been open for long
+            val file = Vaults.open(app, s, row.vault, row.item, version?.number, allowTrashed) // the picker may have been open for long
             file.plain.use {
                 saveVaultFile(
                     it, file::allowed,
@@ -764,6 +918,12 @@ class MainActivity : SecureActivity() {
         instead = null
         noted = null
         saving = null
+        versionsJob?.cancel()
+        versionsJob = null
+        modal?.dismiss()
+        modal = null
+        opening?.dismiss()
+        opening = null
     }
 
     // ---- linking ----
@@ -1031,6 +1191,7 @@ class MainActivity : SecureActivity() {
         findViewById<View>(R.id.retry).shown(paused != null && !busy)
         findViewById<View>(R.id.linking).shown(!linked && busy)
         findViewById<View>(R.id.up).shown(linked && stack.size > 1)
+        findViewById<View>(R.id.search).shown(linked && p != null && p.sealed && !p.trash && notice == null && panel == null)
         findViewById<View>(R.id.more).shown(linked && p != null)
         findViewById<View>(R.id.add).shown(linked && p != null && p.workspace != null && p.writable && !p.trash && notice == null)
         back.isEnabled = linked && stack.size > 1
@@ -1044,6 +1205,7 @@ class MainActivity : SecureActivity() {
         empty.shown(linked && notice == null && panel == null && listed && p != null && adapter.rows.isEmpty() && findViewById<View>(R.id.loading).visibility != View.VISIBLE)
         empty.setText(
             when {
+                p?.query != null -> R.string.empty_search
                 p?.trash == true -> R.string.empty_trash
                 p?.workspace == null && p?.sealed != true -> R.string.empty_shared
                 else -> R.string.empty_folder

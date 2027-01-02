@@ -20,10 +20,12 @@ import kotlin.concurrent.thread
 
 /** A file is read only as long as the newest check of its workspace lets it. */
 class LastCheckTest {
-    private class Vault(private vararg val items: VaultItem) : CheckedVault {
+    private class Vault(private val byFile: Map<String, List<VaultVersion>>, private vararg val items: VaultItem) : CheckedVault {
+        constructor(vararg items: VaultItem) : this(emptyMap(), *items)
+
         override val id = "v1"
         override fun list(parent: String): List<VaultItem> = items.filter { it.parent == parent }
-        override fun versions(file: String): List<VaultVersion> = emptyList()
+        override fun versions(file: String): List<VaultVersion> = byFile[file].orEmpty()
         override fun open(file: String, number: Long, manifest: ByteArray, path: String): PlainFile = error("not opened here")
     }
 
@@ -303,6 +305,70 @@ class LastCheckTest {
         for (gone in listOf(item.copy(live = false), item.copy(size = null), item.copy(folder = true), item.copy(id = "f2"))) {
             val e = assertThrows(NotShown::class.java) { open { shows(Vault(gone)) } }
             assertEquals(R.string.error_gone, e.text)
+        }
+    }
+
+    @Test
+    fun olderVersionAndTrashedFileAreCheckedAgainstTheConfirmedWorkspace() {
+        val v3 = VaultVersion(3, 9)
+        val v2 = VaultVersion(2, 6)
+        val withHistory = Vault(mapOf("f1" to listOf(v3, v2)), item)
+        shows(withHistory)
+
+        var openedVer: VaultVersion? = null
+        val file = last.open(withHistory, item, at, { error("checked again") }, version = 2L, allowTrashed = false) { from, entry, ver, stands ->
+            openedVer = ver
+            Opened(from, entry, stands)
+        }
+        assertEquals(v2, openedVer)
+        assertEquals(0, file.closed)
+
+        val missing = assertThrows(NotShown::class.java) {
+            last.open(withHistory, item, at, { error("checked again") }, version = 1L, allowTrashed = false) { from, entry, _, stands ->
+                Opened(from, entry, stands)
+            }
+        }
+        assertEquals(R.string.error_gone, missing.text)
+
+        val trashed = item.copy(live = false)
+        val trashedVault = Vault(mapOf("f1" to listOf(v3, v2)), trashed)
+        shows(trashedVault)
+        val deniedLive = assertThrows(NotShown::class.java) {
+            last.open(trashedVault, trashed, at, { error("checked again") }, version = null, allowTrashed = false) { from, entry, _, stands ->
+                Opened(from, entry, stands)
+            }
+        }
+        assertEquals(R.string.error_gone, deniedLive.text)
+
+        var openedTrashed: VaultVersion? = null
+        last.open(trashedVault, trashed, at, { error("checked again") }, version = 2L, allowTrashed = true) { from, entry, ver, stands ->
+            openedTrashed = ver
+            Opened(from, entry, stands)
+        }
+        assertEquals(v2, openedTrashed)
+    }
+
+    @Test
+    fun versionsRechecksWhenStaleAndRefusesWhenWorkspaceRefused() {
+        val v3 = VaultVersion(3, 9)
+        val v4 = VaultVersion(4, 15)
+        val newerItem = item.copy(latest = 4, size = 15)
+        val initial = Vault(mapOf("f1" to listOf(v3)), item)
+        val refreshed = Vault(mapOf("f1" to listOf(v4, v3)), newerItem)
+        shows(initial)
+
+        val cached = last.versions(initial, item, at, { error("checked again") })
+        assertSame(initial, cached.vault)
+        assertEquals(listOf(v3), cached.versions)
+
+        val updated = last.versions(initial, item, PhoneTime(1_000 + KeptScreen.FOR_MS, 7), { shows(refreshed) })
+        assertSame(refreshed, updated.vault)
+        assertEquals(newerItem, updated.item)
+        assertEquals(listOf(v4, v3), updated.versions)
+
+        last.check(at) { refused }
+        assertThrows(NotShown::class.java) {
+            last.versions(refreshed, newerItem, at, { last.check(at) { refused } })
         }
     }
 }

@@ -30,6 +30,16 @@
         android:textStyle="bold" />
 
     <ImageButton
+        android:id="@+id/search"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/search"
+        android:src="@drawable/ic_search"
+        android:tooltipText="@string/search"
+        android:visibility="gone" />
+
+    <ImageButton
         android:id="@+id/more"
         android:layout_width="48dp"
         android:layout_height="48dp"
