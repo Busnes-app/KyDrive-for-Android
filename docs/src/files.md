@@ -18,9 +18,17 @@ destinations for this account; ask the workspace owner about membership.
 ## Encrypted files on Krotri Drive
 
 After a [sign-in with your Krotri Account](linking.md#sign-in-with-an-account), **Files** shows your own
-encrypted files. You can open them and save a copy. Adding, renaming, moving and deleting stay in the
+encrypted files. You can open them, save a copy, inspect earlier versions, browse the trash and search file
+and folder names on your phone. Adding, renaming, moving, restoring and deleting stay in the
 browser, and so do files others share with you and files without a connection. If you never used Krotri Drive before, open it
 in the browser once: that sets up your encrypted files.
+
+- **Search:** tap **Search** in the top bar to find files and folders in your encrypted **My files** by name.
+  Search runs on this phone over names already checked by the app and sends no search terms to the server.
+- **Versions:** open a file's **Actions** menu and choose **Versions** to list stored versions, then open or
+  save any verified version to this phone.
+- **Trash:** choose **More options → Trash** to browse trashed encrypted files and folders and open, save or
+  inspect their versions. Restoring and permanently deleting stay in the browser.
 
 Each time, the app first checks that your account created the workspace, and that the server shows the real and
 newest state of your files.

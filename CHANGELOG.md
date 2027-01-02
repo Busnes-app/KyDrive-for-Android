@@ -2,6 +2,8 @@
 
 ## 0.1.3 — pending
 
+- In encrypted **My files**, Krotri Drive can now search file and folder names on the phone, browse trashed
+  files and folders (read-only), and open or save earlier verified versions of a file from **Actions → Versions**.
 - Krotri Drive opens your encrypted files only if your own account created their workspace. The first time on a
   phone, also after this update, it asks whether these are your own files before it shows any name.
 - PIN fields show dots instead of the digits.

@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import org.kysecurity.drive.core.PhoneTime
 import org.kysecurity.drive.core.VaultError
 import org.kysecurity.drive.core.VaultItem
+import org.kysecurity.drive.core.VaultVersion
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -114,17 +115,61 @@ internal class LastCheck(private val waitMs: Long = WAIT_MS, private val ended: 
      * good at [now], else those of a new check by [again]. [open] also gets what throws once a later check
      * asked or refused, and waits for one that runs; it is called here once more, and closes nothing itself.
      */
-    fun <T : AutoCloseable> open(vault: CheckedVault, item: VaultItem, now: PhoneTime, again: () -> VaultScreen, open: (CheckedVault, VaultItem, stands: Stands) -> T): T {
+    fun <T : AutoCloseable> open(vault: CheckedVault, item: VaultItem, now: PhoneTime, again: () -> VaultScreen, open: (CheckedVault, VaultItem, stands: Stands) -> T): T =
+        open(vault, item, now, again, version = null, allowTrashed = false) { from, entry, _, stands -> open(from, entry, stands) }
+
+    /**
+     * Like [open], for a chosen [version] (null for the newest) and optionally a trashed item ([allowTrashed]).
+     * When [version] is set, that version must be present in the confirmed workspace's version list.
+     */
+    fun <T : AutoCloseable> open(
+        vault: CheckedVault,
+        item: VaultItem,
+        now: PhoneTime,
+        again: () -> VaultScreen,
+        version: Long?,
+        allowTrashed: Boolean,
+        open: (CheckedVault, VaultItem, VaultVersion, stands: Stands) -> T,
+    ): T {
         val stands = Stands()
         val from = if (good(vault, now)) vault else (again() as? VaultScreen.Files)?.vault ?: throw NotShown(R.string.vault_not_shown)
-        val entry = from.list(item.parent).find { it.id == item.id && it.live && !it.folder && it.size != null } ?: throw NotShown(R.string.error_gone)
-        val opened = open(from, entry, stands)
+        val entry = from.list(item.parent).find { it.id == item.id && !it.folder && (allowTrashed || it.live) } ?: throw NotShown(R.string.error_gone)
+        val chosen = if (version == null) {
+            val size = entry.size ?: throw NotShown(R.string.error_gone)
+            VaultVersion(entry.latest, size)
+        } else {
+            from.versions(entry.id).find { it.number == version } ?: throw NotShown(R.string.error_gone)
+        }
+        val opened = open(from, entry, chosen, stands)
         return try {
             opened.also { stands() }
         } catch (e: VaultError) {
             opened.close()
             throw e
         }
+    }
+
+    /** Confirmed versions of an encrypted file from one checked workspace. */
+    data class ListedVersions(val vault: CheckedVault, val item: VaultItem, val versions: List<VaultVersion>)
+
+    /**
+     * Lists the stored versions of [item] from [vault] while it is good at [now], or after a fresh check by [again].
+     * Returns the confirmed workspace and refreshed item alongside the versions, newest first, once [Stands] confirms
+     * nothing refused meanwhile.
+     */
+    fun versions(
+        vault: CheckedVault,
+        item: VaultItem,
+        now: PhoneTime,
+        again: () -> VaultScreen,
+        allowTrashed: Boolean = false,
+    ): ListedVersions {
+        val stands = Stands()
+        val from = if (good(vault, now)) vault else (again() as? VaultScreen.Files)?.vault ?: throw NotShown(R.string.vault_not_shown)
+        val entry = from.list(item.parent).find { it.id == item.id && !it.folder && (allowTrashed || it.live) } ?: throw NotShown(R.string.error_gone)
+        val list = from.versions(entry.id)
+        stands()
+        return ListedVersions(from, entry, list)
     }
 
     companion object {
