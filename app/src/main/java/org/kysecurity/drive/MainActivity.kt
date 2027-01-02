@@ -91,13 +91,19 @@ class MainActivity : SecureActivity() {
     private var opening: Dialog? = null
     /** A session-scoped dialog (search or versions); dismissed on pause, destroy, or session change. */
     private var modal: Dialog? = null
+    private var versionsJob: Job? = null
 
     private fun showModal(dialog: Dialog) {
         modal?.dismiss()
+        modal = null
+        if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || Lock.app.isLocked()) return
         modal = dialog
         dialog.setOnDismissListener { if (modal === dialog) modal = null }
         dialog.show()
     }
+
+    private fun canActOnSession(token: String): Boolean =
+        session?.token == token && paused == null && !Lock.app.isLocked() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !isFinishing && !isDestroyed
 
     /**
      * A folder on screen. [workspace] is null for the Shared root; [direct] lists through the
@@ -226,12 +232,16 @@ class MainActivity : SecureActivity() {
     override fun onPause() {
         super.onPause()
         Work.changed = null
+        versionsJob?.cancel()
+        versionsJob = null
         modal?.dismiss()
         modal = null
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        versionsJob?.cancel()
+        versionsJob = null
         opening?.dismiss() // its download ends with this screen
         modal?.dismiss()
         modal = null
@@ -553,12 +563,14 @@ class MainActivity : SecureActivity() {
     /** Lists the stored versions of an encrypted file so the person can open or save any verified version. */
     private fun showVersions(row: Row.Sealed, allowTrashed: Boolean) {
         val s = session ?: return
+        if (!canActOnSession(s.token)) return
         val app = applicationContext
-        lifecycleScope.launch {
+        versionsJob?.cancel()
+        versionsJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { Vaults.versions(app, s, row.vault, row.item, allowTrashed) }
             }
-            if (session?.token != s.token || paused != null || isFinishing || isDestroyed) return@launch
+            if (!canActOnSession(s.token)) return@launch
             result.onSuccess { listed ->
                 val versions = listed.versions
                 if (versions.isEmpty()) return@onSuccess snack(getString(R.string.no_versions))
@@ -572,13 +584,13 @@ class MainActivity : SecureActivity() {
                     MaterialAlertDialogBuilder(this@MainActivity)
                         .setTitle(getString(R.string.versions_of, row.name))
                         .setItems(labels) { _, i ->
-                            if (session?.token != s.token || paused != null) return@setItems
+                            if (!canActOnSession(s.token)) return@setItems
                             val chosen = versions[i]
                             showModal(
                                 MaterialAlertDialogBuilder(this@MainActivity)
                                     .setTitle(getString(R.string.version_title, chosen.number))
                                     .setItems(arrayOf(getString(R.string.open), getString(R.string.save_to_device))) { _, action ->
-                                        if (session?.token != s.token || paused != null) return@setItems
+                                        if (!canActOnSession(s.token)) return@setItems
                                         if (action == 0) view(updated, chosen, allowTrashed)
                                         else saveAs(row.name) { save(updated, it, chosen, allowTrashed) }
                                     }
@@ -587,7 +599,10 @@ class MainActivity : SecureActivity() {
                         }
                         .create(),
                 )
-            }.onFailure { failed(s, it) }
+            }.onFailure {
+                if (it is CancellationException) throw it
+                failed(s, it)
+            }
         }
     }
 
@@ -655,6 +670,7 @@ class MainActivity : SecureActivity() {
 
     private fun search() {
         val s = session ?: return
+        if (!canActOnSession(s.token)) return
         val p = stack.lastOrNull() ?: return
         if (!p.sealed || p.trash || panel != null) return
         val field = privateText(this, p.query.orEmpty()).apply { hint = getString(R.string.search_hint) }
@@ -665,8 +681,8 @@ class MainActivity : SecureActivity() {
             .setPositiveButton(R.string.search, null)
             .create()
         showModal(dialog)
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-            if (session?.token != s.token || paused != null) {
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setOnClickListener {
+            if (!canActOnSession(s.token)) {
                 dialog.dismiss()
                 return@setOnClickListener
             }
@@ -902,6 +918,8 @@ class MainActivity : SecureActivity() {
         instead = null
         noted = null
         saving = null
+        versionsJob?.cancel()
+        versionsJob = null
         modal?.dismiss()
         modal = null
         opening?.dismiss()
